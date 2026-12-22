@@ -1,0 +1,1019 @@
+diff --git a/hw/arm/virt.c b/hw/arm/virt.c
+index 25fb2bab56..6fbad55d19 100644
+--- a/hw/arm/virt.c
++++ b/hw/arm/virt.c
+@@ -69,6 +69,7 @@
+ #include "hw/intc/arm_gicv3_common.h"
+ #include "hw/intc/arm_gicv3_its_common.h"
+ #include "hw/irq.h"
++#include "hw/misc/axi-proxy.h"
+ #include "kvm_arm.h"
+ #include "hvf_arm.h"
+ #include "hw/firmware/smbios.h"
+@@ -2200,6 +2201,27 @@ static void virt_post_cpus_gic_realized(VirtMachineState *vms,
+     }
+ }
+ 
++/*
++ * UVM co-simulation proxy device.  Enabled with -machine virt,uvm-proxy=on.
++ * Exposes a 64 KiB window at VIRT_UVM_PROXY_BASE whose accesses are forwarded
++ * to the SystemVerilog simulator over shared memory (hw/misc/axi-proxy.c).
++ */
++#define VIRT_UVM_PROXY_BASE    0x0e000000ULL
++#define VIRT_UVM_PROXY_SIZE    0x00010000ULL
++#define VIRT_UVM_PROXY_IRQ     48   /* GIC SPI; virtio-mmio uses 16..47 */
++
++static void create_uvm_proxy(const VirtMachineState *vms)
++{
++    DeviceState *dev = qdev_new(TYPE_AXI_PROXY);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++
++    qdev_prop_set_uint32(dev, "dev-id", 0);
++    qdev_prop_set_uint32(dev, "size", VIRT_UVM_PROXY_SIZE);
++    sysbus_realize_and_unref(sbd, &error_fatal);
++    sysbus_mmio_map(sbd, 0, VIRT_UVM_PROXY_BASE);
++    sysbus_connect_irq(sbd, 0, qdev_get_gpio_in(vms->gic, VIRT_UVM_PROXY_IRQ));
++}
++
+ static void machvirt_init(MachineState *machine)
+ {
+     VirtMachineState *vms = VIRT_MACHINE(machine);
+@@ -2455,6 +2477,9 @@ static void machvirt_init(MachineState *machine)
+     virt_flash_fdt(vms, sysmem, secure_sysmem ?: sysmem);
+ 
+     create_gic(vms, sysmem);
++    if (vms->uvm_proxy) {
++        create_uvm_proxy(vms);
++    }
+ 
+     virt_post_cpus_gic_realized(vms, sysmem);
+ 
+@@ -2590,6 +2615,20 @@ static void virt_set_virt(Object *obj, bool value, Error **errp)
+     vms->virt = value;
+ }
+ 
++static bool virt_get_uvm_proxy(Object *obj, Error **errp)
++{
++    VirtMachineState *vms = VIRT_MACHINE(obj);
++
++    return vms->uvm_proxy;
++}
++
++static void virt_set_uvm_proxy(Object *obj, bool value, Error **errp)
++{
++    VirtMachineState *vms = VIRT_MACHINE(obj);
++
++    vms->uvm_proxy = value;
++}
++
+ static bool virt_get_highmem(Object *obj, Error **errp)
+ {
+     VirtMachineState *vms = VIRT_MACHINE(obj);
+@@ -3350,6 +3389,11 @@ static void virt_machine_class_init(ObjectClass *oc, const void *data)
+                                           "guest CPU which implements the ARM "
+                                           "Virtualization Extensions");
+ 
++    object_class_property_add_bool(oc, "uvm-proxy", virt_get_uvm_proxy,
++                                   virt_set_uvm_proxy);
++    object_class_property_set_description(oc, "uvm-proxy",
++        "Enable the UVM/DPI co-simulation proxy device (axi-proxy)");
++
+     object_class_property_add_bool(oc, "highmem", virt_get_highmem,
+                                    virt_set_highmem);
+     object_class_property_set_description(oc, "highmem",
+diff --git a/hw/misc/Kconfig b/hw/misc/Kconfig
+index fccd735c24..89b45811b7 100644
+--- a/hw/misc/Kconfig
++++ b/hw/misc/Kconfig
+@@ -1,3 +1,7 @@
++config AXI_PROXY
++    bool
++    default y
++
+ config APPLESMC
+     bool
+     depends on ISA_BUS
+diff --git a/hw/misc/axi-proxy.c b/hw/misc/axi-proxy.c
+new file mode 100644
+index 0000000000..1f1caa742f
+--- /dev/null
++++ b/hw/misc/axi-proxy.c
+@@ -0,0 +1,797 @@
++/*
++ * axi-proxy: sysbus device forwarding accesses on a register window to the
++ * UVM/SystemVerilog side through shared memory (see hw/misc/bridge_abi.h).
++ *
++ * QEMU side of the QEMU <-> UVM co-simulation bridge.
++ *
++ * Multiple QEMU threads (SMP vCPUs, external DMA/device worker threads) may
++ * enter axi_proxy_read/write concurrently.  The shared bridge_client layer
++ * serializes seq allocation + request enqueue with a local mutex, bounds
++ * in-flight transactions with a credit, and dispatches responses by seq from
++ * a dedicated dispatcher thread to per-request waiters.  The vCPU/device
++ * thread blocks until its own response arrives; no lock is held while
++ * waiting for the simulator.
++ *
++ * Interrupts: the simulator writes BridgeDev signals; we sample after every
++ * transaction and from a periodic virtual-clock timer, update irq_level
++ * atomically, and schedule a bottom half so qemu_set_irq() always runs in
++ * the main-loop/BQL context.
++ */
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "qemu/module.h"
++#include "qemu/error-report.h"
++#include "qemu/timer.h"
++#include "qemu/lockable.h"
++#include "system/system.h"
++#include "system/address-spaces.h"
++#include "system/cpus.h"
++#include "qemu/bswap.h"
++#include "system/runstate.h"
++#include "hw/boards.h"
++#include "exec/icount.h"
++#include "qemu/main-loop.h"
++#include "qapi/error.h"
++#include "hw/sysbus.h"
++#include "hw/irq.h"
++#include "system/reset.h"
++#include "hw/qdev-core.h"
++#include "hw/qdev-properties.h"
++#include "hw/misc/axi-proxy.h"
++
++#include <sys/mman.h>
++#include <unistd.h>
++#include <fcntl.h>
++#include <string.h>
++
++/* how often (virtual time) the irq level is re-checked when the guest is idle */
++#define AXI_PROXY_IRQ_POLL_NS  10000
++
++/* Clock statistics. Do not hold this lock across a bridge wait,
++ * a BH schedule, or a GIC callback. All deltas use a single clock domain. */
++typedef struct TimeWindow {
++    int64_t qemu_ns, sv_ns, skew_ns, max_abs_ns;
++    uint64_t samples;
++    double mean_abs_ns;
++} TimeWindow;
++
++typedef struct AxiTimeObserver {
++    QemuMutex lock;
++    Notifier exit;
++    int64_t q0, sv0;
++    TimeWindow live, snapshot;
++    uint32_t quantum;
++    bool initial_reset_seen;
++    uint32_t irq_seen;
++    uint64_t irq_recovered;
++    uint64_t grants;
++    int64_t deadline, waiting_since;
++    QEMUTimerListGroup private_group;
++    QEMUTimer *gate, *boundary, *retry;
++    BridgeHeader *hdr;
++    uint64_t mmio, sv_pairs, irq_rises, irq_delivered;
++    int64_t irq_start;
++    double mmio_mean, sv_mean, irq_mean;
++    int64_t mmio_max, irq_max;
++} AxiTimeObserver;
++
++static void observe_sample(AxiProxyState *s, const BridgeTxn *t,
++                           const BridgeRsp *r, int64_t start)
++{
++    AxiTimeObserver *o = s->observer;
++    TimeWindow *w = &o->live;
++    int64_t now, sv, delta;
++
++    QEMU_LOCK_GUARD(&o->lock);
++    now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    __atomic_store_n(&s->hdr->qemu_time_ns, now, __ATOMIC_RELEASE);
++    sv = __atomic_load_n(&s->hdr->sv_time_ps, __ATOMIC_ACQUIRE) / 1000;
++    if (t) {
++        delta = now - start;
++        o->mmio_mean += (delta - o->mmio_mean) / ++o->mmio;
++        o->mmio_max = MAX(o->mmio_max, delta);
++        if (t->timestamp_ps && r->timestamp_ps >= t->timestamp_ps) {
++            double ns = (r->timestamp_ps - t->timestamp_ps) / 1000.0;
++            o->sv_mean += (ns - o->sv_mean) / ++o->sv_pairs;
++        }
++    }
++    if (!o->quantum && (!sv || (!w->samples && !t))) {
++        return;
++    }
++    if (!w->samples && !o->quantum) {
++        o->q0 = now;
++        o->sv0 = sv;
++    }
++    w->qemu_ns = now;
++    w->sv_ns = sv;
++    w->skew_ns = (now - o->q0) - (sv - o->sv0);
++    delta = llabs(w->skew_ns);
++    w->max_abs_ns = MAX(w->max_abs_ns, delta);
++    w->mean_abs_ns += (delta - w->mean_abs_ns) / ++w->samples;
++    if (t) {
++        /* Exclude harness teardown after the last completed MMIO. */
++        o->snapshot = *w;
++    }
++}
++
++static void observe_report(Notifier *n, void *unused)
++{
++    AxiTimeObserver *o = container_of(n, AxiTimeObserver, exit);
++    TimeWindow *w = &o->snapshot;
++
++    QEMU_LOCK_GUARD(&o->lock);
++    fprintf(stderr, "VCORE_TIME mode=%s quantum_ns=%u grants=%" PRIu64
++            " sv_lead_ns=%u sync_flags=%u samples=%" PRIu64
++            " qemu_ns=%" PRId64 " sv_ns=%" PRId64
++            " q0_ns=%" PRId64 " sv0_ns=%" PRId64
++            " skew_ns=%" PRId64 " max_abs_ns=%" PRId64 " mean_abs_ns=%.3f"
++            " mmio=%" PRIu64 " mmio_qemu_mean_ns=%.3f mmio_qemu_max_ns=%" PRId64
++            " sv_pairs=%" PRIu64 " mmio_sv_mean_ns=%.3f"
++            " irq_rises=%" PRIu64 " irq_delivered=%" PRIu64
++            " irq_recovered=%" PRIu64
++            " irq_bh_mean_ns=%.3f irq_bh_max_ns=%" PRId64 "\n",
++            o->quantum ? "quantum" : "observe", o->quantum, o->grants,
++            __atomic_load_n(&o->hdr->sv_lead_ns, __ATOMIC_ACQUIRE),
++            __atomic_load_n(&o->hdr->sync_flags, __ATOMIC_ACQUIRE),
++            w->samples, w->qemu_ns, w->sv_ns, o->q0, o->sv0,
++            w->skew_ns, w->max_abs_ns, w->mean_abs_ns, o->mmio,
++            o->mmio_mean, o->mmio_max, o->sv_pairs, o->sv_mean,
++            o->irq_rises, o->irq_delivered, o->irq_recovered, o->irq_mean, o->irq_max);
++}
++
++static void axi_proxy_update_irq(AxiProxyState *s)
++{
++    uint32_t line;
++    uint64_t lvl;
++    uint32_t new_lvl;
++    uint32_t old_lvl;
++
++    if (!s->hdr) {
++        return;
++    }
++    line = (s->irq_line == UINT32_MAX) ?
++           (BRIDGE_IRQ_BASE + s->dev_id) : s->irq_line;
++    if (line >= BRIDGE_MAX_SIGNALS) {
++        return;
++    }
++    if (s->observer) {
++        qemu_mutex_lock(&s->observer->lock);
++    }
++    if (s->irq_edge) {
++        AxiTimeObserver *o = s->observer;
++        uint32_t events = __atomic_load_n(&s->hdr->signals.sv_to_qemu_events[line],
++                                          __ATOMIC_ACQUIRE);
++        uint32_t delta = events - o->irq_seen;
++
++        bool schedule = false;
++
++        /* Latch one pending edge, like the GIC pending bit. */
++        if (delta) {
++            o->irq_seen = events;
++            o->irq_rises += delta;
++            lvl = (__atomic_load_n(&s->hdr->signals.sv_to_qemu_level,
++                                   __ATOMIC_ACQUIRE) >> line) & 1ULL;
++            if (!lvl) {
++                o->irq_recovered += delta;
++            }
++            if (!s->irq_level) {
++                o->irq_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++                s->irq_level = 1;
++                schedule = true;
++            }
++        }
++        qemu_mutex_unlock(&o->lock);
++        if (schedule) {
++            qemu_bh_schedule(s->irq_bh);
++        }
++        return;
++    }
++    lvl = (__atomic_load_n(&s->hdr->signals.sv_to_qemu_level,
++                           __ATOMIC_ACQUIRE) >> line) & 1ULL;
++    new_lvl = (uint32_t)lvl;
++    old_lvl = __atomic_exchange_n(&s->irq_level, new_lvl, __ATOMIC_ACQ_REL);
++    if (s->observer) {
++        if (!old_lvl && new_lvl) {
++            s->observer->irq_rises++;
++            s->observer->irq_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        }
++        qemu_mutex_unlock(&s->observer->lock);
++    }
++    if (old_lvl != new_lvl && s->irq_bh) {
++        qemu_bh_schedule(s->irq_bh);
++    }
++}
++
++static void axi_proxy_irq_bh(void *opaque)
++{
++    AxiProxyState *s = opaque;
++    AxiTimeObserver *o = s->observer;
++    uint32_t lvl;
++
++    if (o) {
++        qemu_mutex_lock(&o->lock);
++    }
++    lvl = __atomic_load_n(&s->irq_level, __ATOMIC_ACQUIRE);
++    if (s->irq_edge) {
++        s->irq_level = 0;
++    }
++    if (o) {
++        if (lvl && !s->irq_out) {
++            int64_t ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - o->irq_start;
++            o->irq_mean += (ns - o->irq_mean) / ++o->irq_delivered;
++            o->irq_max = MAX(o->irq_max, ns);
++        }
++        qemu_mutex_unlock(&o->lock);
++    }
++
++    if (s->irq_edge) {
++        if (lvl) {
++            qemu_irq_pulse(s->irq);
++        }
++        return;
++    }
++    if (lvl != s->irq_out) {
++        s->irq_out = lvl;
++        qemu_set_irq(s->irq, (int)lvl);
++    }
++}
++
++static void axi_proxy_irq_tick(void *opaque)
++{
++    AxiProxyState *s = opaque;
++
++    if (s->observer) {
++        observe_sample(s, NULL, NULL, 0);
++    }
++    axi_proxy_update_irq(s);
++    timer_mod(s->irq_timer,
++              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + AXI_PROXY_IRQ_POLL_NS);
++}
++
++/*
++ * icount and idle warp both consult all virtual timer lists. Leave the
++ * deadline in a private list until SV catches up. A default-list timer
++ * enters the boundary, then only a realtime timer retries. Never sleep
++ * in a timer callback, and never stop QEMU's main loop or take over BQL.
++ */
++static void quantum_private_notify(void *opaque, QEMUClockType type)
++{
++    /* Main-list boundary handles wakeup. NULL would schedule a BH and
++     * recurse through icount_notify_exit on the vCPU thread. */
++}
++
++static void quantum_gate_unused(void *opaque)
++{
++    g_assert_not_reached(); /* private list is never dispatched */
++}
++
++static void session_abort(AxiProxyState *s)
++{
++    bridge_client_quantum_fail(s->client);
++    qemu_system_shutdown_request_with_code(SHUTDOWN_CAUSE_HOST_ERROR, 1);
++}
++
++static void quantum_reset(void *opaque)
++{
++    AxiProxyState *s = opaque;
++
++    if (!s->observer->initial_reset_seen) {
++        s->observer->initial_reset_seen = true;
++        return;
++    }
++    error_report("axi-proxy: quantum reset requires fresh session");
++    session_abort(s);
++}
++
++static void quantum_step(void *opaque)
++{
++    AxiProxyState *s = opaque;
++    AxiTimeObserver *o = s->observer;
++    BridgeHeader *h = s->hdr;
++    uint32_t flags = __atomic_load_n(&h->sync_flags, __ATOMIC_ACQUIRE);
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    int64_t host = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
++    int64_t sv = __atomic_load_n(&h->sv_time_ps, __ATOMIC_ACQUIRE) / 1000;
++
++    if ((flags & BRIDGE_SYNC_DONE) && !(flags & BRIDGE_SYNC_FAILED)) {
++        timer_del(o->gate); /* let guest print its final UART message */
++        qemu_notify_event();
++        return;
++    }
++    if ((flags & BRIDGE_SYNC_FAILED) || now >= o->deadline + icount_to_ns(1) ||
++        (o->waiting_since && host - o->waiting_since >
++         (int64_t)s->timeout_ms * 1000000)) {
++        error_report("axi-proxy: quantum failed at cpu=%" PRId64
++                     " sv=%" PRId64 " deadline=%" PRId64, now, sv, o->deadline);
++        timer_del(o->gate);
++        session_abort(s);
++        return;
++    }
++    if (!o->waiting_since) {
++        observe_sample(s, NULL, NULL, 0);
++        o->waiting_since = host;
++    }
++    if (sv < o->deadline) {
++        timer_mod(o->retry, host + 50000);
++        return;
++    }
++    o->waiting_since = 0;
++    o->grants++;
++    o->deadline += o->quantum / 2;
++    timer_mod(o->gate, o->deadline);
++    timer_mod(o->boundary, o->deadline);
++    qemu_notify_event();
++}
++
++static void quantum_start(AxiProxyState *s)
++{
++    AxiTimeObserver *o = s->observer;
++
++    qemu_register_reset(quantum_reset, s);
++    o->quantum = s->quantum_ns;
++    o->deadline = o->quantum / 2;
++    timerlistgroup_init(&o->private_group, quantum_private_notify, NULL);
++    o->gate = timer_new_full(&o->private_group, QEMU_CLOCK_VIRTUAL,
++                             SCALE_NS, 0, quantum_gate_unused, s);
++    o->boundary = timer_new_ns(QEMU_CLOCK_VIRTUAL, quantum_step, s);
++    o->retry = timer_new_ns(QEMU_CLOCK_REALTIME, quantum_step, s);
++    timer_mod(o->gate, o->deadline);
++    timer_mod(o->boundary, o->deadline);
++    s->hdr->sync_quantum_ns = o->quantum;
++    __atomic_store_n(&s->hdr->sync_flags, BRIDGE_SYNC_QUANTUM, __ATOMIC_RELEASE);
++}
++
++/* Serve SV requests on the main loop under BQL. The virtual CPU may be
++ * waiting on the forward MMIO, so a virtual-time timer cannot be used. */
++static void reverse_tick(void *opaque)
++{
++    AxiProxyState *s = opaque;
++    BridgeDev *d = &s->hdr->dev[BRIDGE_REVERSE_DEV];
++    BridgeTxn t;
++
++    if (__atomic_load_n(&d->rsp_fault, __ATOMIC_ACQUIRE) ||
++        __atomic_load_n(&s->slot->rsp_fault, __ATOMIC_ACQUIRE)) {
++        goto fault;
++    }
++    if (bridge_dev_req_pop(d, &t)) {
++        BridgeRsp r = { .seq = t.seq, .resp = AXI_RESP_DECERR };
++        bool write = t.flags & BRIDGE_TXN_F_WRITE;
++
++        if (!t.seq || t.seq != s->reverse_seq + 1) {
++            goto fault;
++        }
++        s->reverse_seq = t.seq;
++        if (t.len == 1 && !t.attr && !t.master_id && !t.reserved &&
++            t.flags == (write ? BRIDGE_TXN_F_WRITE : 0) &&
++            (t.size == 1 || t.size == 2 || t.size == 4 || t.size == 8) &&
++            !(t.addr & (t.size - 1)) &&
++            t.wstrb == (write ? (1u << t.size) - 1 : 0)) {
++            MemTxResult rc;
++            uint8_t buf[8] = { 0 };
++
++            if (write) {
++                stq_le_p(buf, t.wdata);
++            }
++            rc = address_space_rw(&address_space_memory, t.addr,
++                                  MEMTXATTRS_UNSPECIFIED, buf, t.size, write);
++            if (rc == MEMTX_OK) {
++                r.resp = AXI_RESP_OKAY;
++                r.rdata = write ? 0 : ldq_le_p(buf);
++            } else if (!(rc & MEMTX_DECODE_ERROR)) {
++                r.resp = AXI_RESP_SLVERR;
++            }
++        }
++        if (__atomic_load_n(&d->rsp_fault, __ATOMIC_ACQUIRE) ||
++            bridge_dev_rsp_push(d, &r)) {
++            goto fault;
++        }
++    }
++    timer_mod(s->reverse_timer, qemu_clock_get_ns(QEMU_CLOCK_REALTIME) + 50000);
++    return;
++
++fault:
++    error_report("axi-proxy: reverse transport fault, restart both endpoints");
++    __atomic_store_n(&d->rsp_fault, 1u, __ATOMIC_RELEASE);
++    session_abort(s);
++}
++
++/* One register access: publish request, wait for the simulator, return result */
++static MemTxResult axi_proxy_xfer(AxiProxyState *s, hwaddr off, unsigned size,
++                                  bool is_write, uint64_t wdata, uint64_t *rdata,
++                                  MemTxAttrs attrs)
++{
++    BridgeTxn t;
++    BridgeRsp r;
++
++    /* Reverse MMIO must never re-enter a proxy or park its service thread. */
++    if (s->reverse && !qemu_in_vcpu_thread()) {
++        return MEMTX_DECODE_ERROR;
++    }
++    if (!s->client || !s->hdr) {
++        return MEMTX_ERROR;
++    }
++    if (size != 1 && size != 2 && size != 4 && size != 8) {
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "axi-proxy: unsupported access size %u\n", size);
++        return MEMTX_ERROR;
++    }
++
++    memset(&t, 0, sizeof(t));
++    t.flags = is_write ? BRIDGE_TXN_F_WRITE : 0;
++    t.size = size;
++    t.len = 1;
++    t.addr = (uint64_t)off;
++    t.wdata = wdata;
++    if (is_write) {
++        t.wstrb = (((1ULL << size) - 1ULL) & 0xffULL) << (off & 7);
++    } else {
++        t.wstrb = 0;
++    }
++    /*
++     * Carry the QEMU requester identity and MemTxAttrs to the SV side.
++     * Low 16 bits of master_id are MemTxAttrs.requester_id (PCI BDF or
++     * platform master ID); attr carries secure/user/memory/pid/etc. for
++     * future TZC400/IOMMU models.
++     */
++    t.master_id = attrs.requester_id & BRIDGE_MASTER_ID_MASK;
++    t.attr = bridge_attr_pack(attrs.secure, attrs.space, attrs.user,
++                              attrs.memory, attrs.debug, attrs.pid,
++                              attrs.address_type, attrs.unspecified);
++
++    /*
++     * Release BQL while waiting for the simulator response so a slow SV/RTL
++     * side does not stall other vCPUs, DMA worker threads, timers or MMIO.
++     * The proxy state is protected by BridgeClient's own mutex/waiter table;
++     * qemu_set_irq is deferred to irq_bh (main-loop/BQL context).
++     */
++    bool had_bql = bql_locked();
++    int rc;
++    int64_t start = s->observer ? qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) : 0;
++
++    if (s->observer && s->observer->quantum) {
++        __atomic_store_n(&s->hdr->qemu_time_ns, start, __ATOMIC_RELEASE);
++    }
++    if (had_bql) {
++        bql_unlock();
++    }
++    rc = bridge_client_xfer(s->client, &t, &r);
++    if (had_bql) {
++        bql_lock();
++    }
++    if (rc != 0) {
++        if (s->reverse || (s->observer && s->observer->quantum)) {
++            error_report("axi-proxy: synchronized MMIO failed");
++            session_abort(s);
++        }
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "axi-proxy: dev %u xfer failed\n", s->dev_id);
++        return MEMTX_ERROR;
++    }
++
++    if (s->observer) {
++        observe_sample(s, &t, &r, start);
++    }
++    if (rdata) {
++        *rdata = r.rdata;
++    }
++
++    axi_proxy_update_irq(s);
++
++    if (r.resp != AXI_RESP_OKAY) {
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "axi-proxy: dev %u off 0x%x %s -> resp %u\n",
++                      s->dev_id, (uint32_t)off, is_write ? "write" : "read",
++                      r.resp);
++        return MEMTX_ERROR;
++    }
++    return MEMTX_OK;
++}
++
++static MemTxResult axi_proxy_read(void *opaque, hwaddr addr, uint64_t *val,
++                                  unsigned size, MemTxAttrs attrs)
++{
++    return axi_proxy_xfer(opaque, addr, size, false, 0, val, attrs);
++}
++
++static MemTxResult axi_proxy_write(void *opaque, hwaddr addr, uint64_t val,
++                                   unsigned size, MemTxAttrs attrs)
++{
++    uint64_t dummy;
++
++    return axi_proxy_xfer(opaque, addr, size, true, val, &dummy, attrs);
++}
++
++static const MemoryRegionOps axi_proxy_ops = {
++    .read_with_attrs  = axi_proxy_read,
++    .write_with_attrs = axi_proxy_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = {
++        .min_access_size = 1,
++        .max_access_size = 8,
++    },
++    .impl = {
++        .min_access_size = 1,
++        .max_access_size = 8,
++    },
++};
++
++static void axi_proxy_attach(AxiProxyState *s, Error **errp)
++{
++    int fd;
++    struct stat st;
++    void *p;
++
++    fd = open(s->shm_path, O_RDWR);
++    if (fd < 0) {
++        error_setg_errno(errp, errno,
++                         "axi-proxy: cannot open bridge shm '%s' "
++                         "(start the simulator first)", s->shm_path);
++        return;
++    }
++    if (fstat(fd, &st) < 0) {
++        error_setg_errno(errp, errno, "axi-proxy: cannot stat bridge shm");
++        close(fd);
++        return;
++    }
++    if (st.st_size != sizeof(BridgeHeader)) {
++        error_setg(errp, "axi-proxy: incompatible bridge shm size "
++                   "(got %" PRId64 ", want %zu for ABI v%u); rebuild both ends",
++                   (int64_t)st.st_size, sizeof(BridgeHeader), BRIDGE_VERSION);
++        close(fd);
++        return;
++    }
++    p = mmap(NULL, sizeof(BridgeHeader), PROT_READ | PROT_WRITE,
++             MAP_SHARED, fd, 0);
++    close(fd);
++    if (p == MAP_FAILED) {
++        error_setg_errno(errp, errno,
++                         "axi-proxy: mmap bridge shm failed");
++        return;
++    }
++    s->hdr = p;
++
++    if (s->hdr->magic != BRIDGE_MAGIC ||
++        s->hdr->version != BRIDGE_VERSION ||
++        s->hdr->struct_size != sizeof(BridgeHeader)) {
++        error_setg(errp, "axi-proxy: bridge shm version mismatch "
++                   "(got magic 0x%x version %u size %u, want 0x%x %u %zu)",
++                   s->hdr->magic, s->hdr->version, s->hdr->struct_size,
++                   BRIDGE_MAGIC, BRIDGE_VERSION, sizeof(BridgeHeader));
++        munmap(s->hdr, sizeof(BridgeHeader));
++        s->hdr = NULL;
++        return;
++    }
++    if (s->hdr->n_dev > BRIDGE_MAX_DEV || s->dev_id >= s->hdr->n_dev) {
++        error_setg(errp, "axi-proxy: dev-id %u out of range (n_dev=%u)",
++                   s->dev_id, s->hdr->n_dev);
++        munmap(s->hdr, sizeof(BridgeHeader));
++        s->hdr = NULL;
++        return;
++    }
++
++    s->slot = &s->hdr->dev[s->dev_id];
++    s->irq_level = 0;
++    s->irq_out = 0;
++}
++
++static void axi_proxy_realize(DeviceState *dev, Error **errp)
++{
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++    AxiProxyState *s = AXI_PROXY(dev);
++    Error *local_err = NULL;
++    bool observe = g_strcmp0(s->sync_mode, "observe") == 0;
++
++    bool quantum = g_strcmp0(s->sync_mode, "quantum") == 0;
++
++    if ((s->irq_edge && !quantum) || ((quantum || s->reverse) &&
++        (s->timeout_ms < 100 || s->timeout_ms > 60000))) {
++        error_setg(errp, "axi-proxy: irq-edge needs quantum, "
++                   "quantum/reverse sync-timeout-ms must be 100..60000");
++        return;
++    }
++    if (quantum && (icount_enabled() != ICOUNT_PRECISE ||
++                    icount_to_ns(1) > 32 || current_machine->smp.cpus != 1 ||
++                    s->quantum_ns < BRIDGE_QUANTUM_MIN_NS ||
++                    s->quantum_ns > BRIDGE_QUANTUM_MAX_NS)) {
++        error_setg(errp, "axi-proxy: quantum requires -smp 1 "
++                   "-icount shift=0..5,sleep=off and 1000..1000000 ns");
++        return;
++    }
++    if (s->sync_mode && !observe && !quantum && strcmp(s->sync_mode, "off")) {
++        error_setg(errp, "axi-proxy: sync-mode must be off, observe or quantum");
++        return;
++    }
++    if ((observe || quantum) && s->dev_id != 0) {
++        error_setg(errp, "axi-proxy: time mode requires clock owner dev-id=0");
++        return;
++    }
++    if (s->size == 0) {
++        error_setg(errp, "axi-proxy: invalid size 0");
++        return;
++    }
++    if (!s->shm_path) {
++        s->shm_path = g_strdup("/dev/shm/uvm_bridge");
++    }
++
++    axi_proxy_attach(s, &local_err);
++    if (local_err) {
++        error_propagate(errp, local_err);
++        return;
++    }
++
++    bool offered = __atomic_load_n(&s->hdr->caps, __ATOMIC_ACQUIRE) &
++                   BRIDGE_CAP_REVERSE;
++    if ((s->reverse && (s->dev_id || s->hdr->n_dev != BRIDGE_MAX_DEV)) ||
++        (!s->dev_id && s->reverse != offered)) {
++        error_setg(errp, "axi-proxy: reverse needs dev 0 and matching reverse-capable SV");
++        munmap(s->hdr, sizeof(BridgeHeader));
++        s->hdr = NULL;
++        s->slot = NULL;
++        return;
++    }
++
++    if (quantum && (!(__atomic_load_n(&s->hdr->caps, __ATOMIC_ACQUIRE) &
++                      BRIDGE_CAP_QUANTUM) || s->hdr->sync_flags ||
++                    s->hdr->sv_time_ps || s->hdr->qemu_time_ns)) {
++        error_setg(errp, "axi-proxy: quantum needs fresh quantum-capable SV");
++        munmap(s->hdr, sizeof(BridgeHeader));
++        s->hdr = NULL;
++        s->slot = NULL;
++        return;
++    }
++    s->client = g_new0(BridgeClient, 1);
++    if (bridge_client_init(s->client, s->hdr, s->dev_id, 0) != 0) {
++        error_setg(errp, "axi-proxy: failed to initialize bridge client");
++        g_free(s->client);
++        s->client = NULL;
++        munmap(s->hdr, sizeof(BridgeHeader));
++        s->hdr = NULL;
++        s->slot = NULL;
++        return;
++    }
++    if (quantum || s->reverse) {
++        s->client->response_timeout_ms = s->timeout_ms;
++    }
++    if (bridge_client_start(s->client) != 0) {
++        error_setg(errp, "axi-proxy: cannot claim slot or start dispatcher (busy or failed slot?)");
++        bridge_client_destroy(s->client);
++        g_free(s->client);
++        s->client = NULL;
++        munmap(s->hdr, sizeof(BridgeHeader));
++        s->hdr = NULL;
++        s->slot = NULL;
++        return;
++    }
++
++    if (s->reverse) {
++        BridgeDev *d = &s->hdr->dev[BRIDGE_REVERSE_DEV];
++        uint32_t offer = BRIDGE_REVERSE_OFFER;
++
++        if (__atomic_load_n(&d->rsp_fault, __ATOMIC_ACQUIRE) ||
++            !__atomic_compare_exchange_n(&d->client_active, &offer,
++                                         BRIDGE_REVERSE_ACTIVE, false,
++                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++            error_setg(errp, "axi-proxy: reverse slot unavailable");
++            bridge_client_destroy(s->client);
++            g_clear_pointer(&s->client, g_free);
++            munmap(s->hdr, sizeof(BridgeHeader));
++            s->hdr = NULL;
++            s->slot = NULL;
++            return;
++        }
++        s->reverse_timer = timer_new_ns(QEMU_CLOCK_REALTIME, reverse_tick, s);
++        timer_mod(s->reverse_timer, qemu_clock_get_ns(QEMU_CLOCK_REALTIME));
++    }
++
++    if (observe || quantum) {
++        s->observer = g_new0(AxiTimeObserver, 1);
++        qemu_mutex_init(&s->observer->lock);
++        s->observer->exit.notify = observe_report;
++        qemu_add_exit_notifier(&s->observer->exit);
++        s->observer->hdr = s->hdr;
++        if (quantum) {
++            quantum_start(s);
++        } else {
++            __atomic_fetch_or(&s->hdr->sync_flags, BRIDGE_SYNC_OBSERVE,
++                              __ATOMIC_RELEASE);
++        }
++    }
++
++    memory_region_init_io(&s->regs, OBJECT(dev), &axi_proxy_ops, s,
++                          "axi-proxy-regs", s->size);
++    /* Multiple vCPUs/device threads may enter concurrently; BridgeClient
++     * serializes enqueue/seq and dispatches responses safely. */
++    memory_region_enable_lockless_io(&s->regs);
++    sysbus_init_mmio(sbd, &s->regs);
++    sysbus_init_irq(sbd, &s->irq);
++
++    s->irq_bh = qemu_bh_new(axi_proxy_irq_bh, s);
++    s->irq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, axi_proxy_irq_tick, s);
++    timer_mod(s->irq_timer,
++              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + AXI_PROXY_IRQ_POLL_NS);
++
++    qemu_log_mask(LOG_UNIMP, "axi-proxy: dev %u window size 0x%x attached to %s\n",
++                  s->dev_id, s->size, s->shm_path);
++}
++
++static void axi_proxy_unrealize(DeviceState *dev)
++{
++    AxiProxyState *s = AXI_PROXY(dev);
++
++    if (s->reverse_timer) {
++        timer_free(s->reverse_timer);
++        s->reverse_timer = NULL;
++        __atomic_store_n(&s->hdr->dev[BRIDGE_REVERSE_DEV].rsp_fault,
++                         1u, __ATOMIC_RELEASE);
++    }
++    if (s->irq_timer) {
++        timer_free(s->irq_timer);
++        s->irq_timer = NULL;
++    }
++    if (s->irq_bh) {
++        qemu_bh_delete(s->irq_bh);
++        s->irq_bh = NULL;
++    }
++    if (s->observer) {
++        __atomic_fetch_and(&s->hdr->sync_flags, ~BRIDGE_SYNC_OBSERVE,
++                           __ATOMIC_RELEASE);
++        if (s->observer->quantum) {
++            qemu_unregister_reset(quantum_reset, s);
++            timer_free(s->observer->gate);
++            timer_free(s->observer->boundary);
++            timer_free(s->observer->retry);
++            timerlistgroup_deinit(&s->observer->private_group);
++        }
++        qemu_remove_exit_notifier(&s->observer->exit);
++        observe_report(&s->observer->exit, NULL);
++        qemu_mutex_destroy(&s->observer->lock);
++        g_clear_pointer(&s->observer, g_free);
++    }
++    if (s->client) {
++        bridge_client_destroy(s->client);
++        g_free(s->client);
++        s->client = NULL;
++    }
++    if (s->hdr) {
++        munmap(s->hdr, sizeof(BridgeHeader));
++        s->hdr = NULL;
++        s->slot = NULL;
++    }
++}
++
++static const Property axi_proxy_properties[] = {
++    DEFINE_PROP_UINT32("dev-id", AxiProxyState, dev_id, 0),
++    DEFINE_PROP_UINT32("irq-line", AxiProxyState, irq_line, UINT32_MAX),
++    DEFINE_PROP_UINT32("size", AxiProxyState, size, 0x10000),
++    DEFINE_PROP_BOOL("reverse", AxiProxyState, reverse, false),
++    DEFINE_PROP_BOOL("irq-edge", AxiProxyState, irq_edge, false),
++    DEFINE_PROP_UINT32("sync-timeout-ms", AxiProxyState, timeout_ms, 10000),
++    DEFINE_PROP_UINT32("sync-quantum-ns", AxiProxyState, quantum_ns, 1000),
++    DEFINE_PROP_STRING("sync-mode", AxiProxyState, sync_mode),
++    DEFINE_PROP_STRING("shm-path", AxiProxyState, shm_path),
++};
++
++static void axi_proxy_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = axi_proxy_realize;
++    dc->unrealize = axi_proxy_unrealize;
++    device_class_set_props(dc, axi_proxy_properties);
++    /* user_creatable: allow -device ... (also instantiated by virt machine) */
++    dc->user_creatable = true;
++}
++
++static const TypeInfo axi_proxy_info = {
++    .name          = TYPE_AXI_PROXY,
++    .parent        = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(AxiProxyState),
++    .class_init    = axi_proxy_class_init,
++};
++
++static void axi_proxy_register_types(void)
++{
++    type_register_static(&axi_proxy_info);
++}
++
++type_init(axi_proxy_register_types)
+diff --git a/hw/misc/bridge_abi.h b/hw/misc/bridge_abi.h
+new file mode 120000
+index 0000000000..a76a674534
+--- /dev/null
++++ b/hw/misc/bridge_abi.h
+@@ -0,0 +1 @@
++../../../shared/bridge_abi.h
+\ No newline at end of file
+diff --git a/hw/misc/bridge_client.c b/hw/misc/bridge_client.c
+new file mode 120000
+index 0000000000..96916053a3
+--- /dev/null
++++ b/hw/misc/bridge_client.c
+@@ -0,0 +1 @@
++../../../shared/bridge_client.c
+\ No newline at end of file
+diff --git a/hw/misc/bridge_client.h b/hw/misc/bridge_client.h
+new file mode 120000
+index 0000000000..065afeb770
+--- /dev/null
++++ b/hw/misc/bridge_client.h
+@@ -0,0 +1 @@
++../../../shared/bridge_client.h
+\ No newline at end of file
+diff --git a/hw/misc/meson.build b/hw/misc/meson.build
+index b1d8d8e5d2..b1c7cad9b9 100644
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -1,4 +1,5 @@
+ system_ss.add(when: 'CONFIG_APPLESMC', if_true: files('applesmc.c'))
++system_ss.add(when: 'CONFIG_AXI_PROXY', if_true: files('axi-proxy.c', 'bridge_client.c'))
+ system_ss.add(when: 'CONFIG_EDU', if_true: files('edu.c'))
+ system_ss.add(when: 'CONFIG_FW_CFG_DMA', if_true: files('vmcoreinfo.c'))
+ system_ss.add(when: 'CONFIG_ISA_DEBUG', if_true: files('debugexit.c'))
+diff --git a/include/hw/arm/virt.h b/include/hw/arm/virt.h
+index c77a33f6df..1541c0d4e7 100644
+--- a/include/hw/arm/virt.h
++++ b/include/hw/arm/virt.h
+@@ -153,6 +153,7 @@ struct VirtMachineState {
+     bool mte;
+     bool dtb_randomness;
+     bool second_ns_uart_present;
++    bool uvm_proxy;
+     OnOffAuto acpi;
+     VirtGICType gic_version;
+     VirtIOMMUType iommu;
+diff --git a/include/hw/misc/axi-proxy.h b/include/hw/misc/axi-proxy.h
+new file mode 100644
+index 0000000000..e4784e9575
+--- /dev/null
++++ b/include/hw/misc/axi-proxy.h
+@@ -0,0 +1,53 @@
++/*
++ * axi-proxy: a sysbus device that forwards accesses to a register window
++ * over shared memory to the UVM/SystemVerilog side (see bridge_abi.h).
++ *
++ * QEMU side of the QEMU <-> UVM co-simulation bridge.
++ */
++#ifndef HW_MISC_AXI_PROXY_H
++#define HW_MISC_AXI_PROXY_H
++
++#include "hw/sysbus.h"
++#include "qom/object.h"
++#include "qemu/timer.h"
++#include "hw/misc/bridge_abi.h"
++#include "hw/misc/bridge_client.h"
++
++#define TYPE_AXI_PROXY "axi-proxy"
++OBJECT_DECLARE_SIMPLE_TYPE(AxiProxyState, AXI_PROXY)
++
++struct QEMUBH;
++
++struct AxiProxyState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion regs;
++    qemu_irq irq;
++
++    /* properties */
++    uint32_t dev_id;
++    uint32_t irq_line;   /* signal line to sample; UINT32_MAX = BRIDGE_IRQ_BASE + dev_id */
++    uint32_t size;
++    char *shm_path;
++    char *sync_mode;
++    uint32_t quantum_ns;
++    uint32_t timeout_ms;
++    bool irq_edge;
++    bool reverse;
++    QEMUTimer *reverse_timer;
++    uint64_t reverse_seq;
++    struct AxiTimeObserver *observer;
++
++    /* shared memory */
++    BridgeHeader *hdr;
++    BridgeDev *slot;
++    BridgeClient *client;
++
++    /* irq polling timer + bottom-half to drive qemu_set_irq under BQL */
++    QEMUTimer *irq_timer;
++    struct QEMUBH *irq_bh;
++    uint32_t irq_level;  /* latest sampled level (updated atomically) */
++    uint32_t irq_out;    /* last level driven to GIC (BH/BQL context) */
++};
++
++#endif /* HW_MISC_AXI_PROXY_H */
+diff --git a/include/hw/misc/bridge_abi.h b/include/hw/misc/bridge_abi.h
+new file mode 120000
+index 0000000000..ea3138c94c
+--- /dev/null
++++ b/include/hw/misc/bridge_abi.h
+@@ -0,0 +1 @@
++../../../../shared/bridge_abi.h
+\ No newline at end of file
+diff --git a/include/hw/misc/bridge_client.h b/include/hw/misc/bridge_client.h
+new file mode 120000
+index 0000000000..ebd146b23b
+--- /dev/null
++++ b/include/hw/misc/bridge_client.h
+@@ -0,0 +1 @@
++../../../../shared/bridge_client.h
+\ No newline at end of file

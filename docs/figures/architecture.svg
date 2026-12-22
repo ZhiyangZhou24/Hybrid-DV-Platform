@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="950" viewBox="0 0 1520 950">
+  <defs>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1565c0"/>
+    </marker>
+    <marker id="arrg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7d32"/>
+    </marker>
+    <marker id="arrp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6a1b9a"/>
+    </marker>
+    <marker id="arrk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1b3a5c"/>
+    </marker>
+    <marker id="arrgray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#888888"/>
+    </marker>
+    <style>
+      .t  { font-family: "DejaVu Sans", Arial, Helvetica, sans-serif; }
+      .mono { font-family: "DejaVu Sans Mono", Consolas, monospace; }
+      .boxtitle { font-weight: bold; }
+      .small { font-size: 11px; }
+      .tiny { font-size: 10px; }
+    </style>
+  </defs>
+
+  <rect width="1520" height="950" fill="#ffffff"/>
+
+  <text x="760" y="32" text-anchor="middle" class="t" font-size="23" font-weight="bold" fill="#1a237e">QEMU + UVM Co-Simulation Platform — Architecture (Stage M0–M4)</text>
+  <text x="760" y="55" text-anchor="middle" class="t" font-size="12.5" fill="#555555">QEMU v10.2.4 + axi-proxy (local patch)  ·  VCS O-2018.09-SP2 / UVM 1.1d  ·  aarch64 virt, gic-version=3  ·  2026-12-16</text>
+
+  <!-- ===================== QEMU PROCESS ===================== -->
+  <rect x="20" y="80" width="540" height="540" rx="12" fill="#eef5ff" stroke="#2f5d8a" stroke-width="2"/>
+  <text x="34" y="104" class="t boxtitle" font-size="16" fill="#1b3a5c">QEMU process — qemu-system-aarch64</text>
+  <text x="34" y="122" class="t small" fill="#40566e">-machine virt,uvm-proxy=on,gic-version=3,memory-backend=ram</text>
+
+  <!-- guest -->
+  <rect x="40" y="135" width="500" height="54" rx="8" fill="#ffffff" stroke="#2f5d8a"/>
+  <text x="52" y="157" class="t" font-size="12.5" fill="#222222">guest: bare-metal AArch64 (MMIO + GICv3 IRQ)  <tspan fill="#2e7d32" font-weight="bold">[DONE]</tspan></text>
+  <text x="52" y="177" class="t" font-size="12.5" fill="#222222">Linux + xhci-plat / dw-mshc + DTB  <tspan fill="#b26a00" font-weight="bold">[TODO M3]</tspan></text>
+
+  <line x1="290" y1="189" x2="290" y2="223" stroke="#1b3a5c" stroke-width="1.8" marker-end="url(#arrk)"/>
+  <text x="298" y="210" class="t tiny" fill="#1b3a5c">MMIO load/store (4B / 8B)</text>
+
+  <!-- vCPU -->
+  <rect x="80" y="225" width="420" height="42" rx="8" fill="#ffffff" stroke="#2f5d8a"/>
+  <text x="290" y="251" text-anchor="middle" class="t" font-size="12.5" fill="#222222">vCPU (TCG, -smp 1)  →  address_space_rw()</text>
+
+  <line x1="290" y1="267" x2="290" y2="298" stroke="#1b3a5c" stroke-width="1.8" marker-end="url(#arrk)"/>
+  <text x="298" y="286" class="t tiny" fill="#1b3a5c">MemoryRegion window</text>
+
+  <!-- axi-proxy -->
+  <rect x="40" y="300" width="500" height="210" rx="8" fill="#ffffff" stroke="#1565c0" stroke-width="1.6"/>
+  <text x="54" y="322" class="t boxtitle" font-size="13.5" fill="#0d47a1">axi-proxy (sysbus device): window 0x0e000000 / 64 KiB, IRQ → GIC SPI 48</text>
+  <text x="54" y="346" class="t" font-size="12" fill="#222222">• MemoryRegionOps read_with_attrs / write_with_attrs</text>
+  <text x="54" y="366" class="t" font-size="12" fill="#222222">• fill BridgeDev slot (addr, size, is_write, wdata), req_seq++ (release)</text>
+  <text x="54" y="386" class="t" font-size="12" fill="#222222">• futex_wait(rsp_seq == seq) — blocks vCPU until simulator responds</text>
+  <text x="54" y="406" class="t" font-size="12" fill="#222222">• resp != OKAY → MEMTX_ERROR → guest data abort (SLVERR/DECERR)</text>
+  <text x="54" y="426" class="t" font-size="12" fill="#222222">• irq sampling: after every xfer + QEMU_CLOCK_VIRTUAL timer 10 µs</text>
+  <text x="54" y="446" class="t" font-size="12" fill="#222222">• shm attach validates magic / version / struct_size; slot = dev[dev_id]</text>
+  <text x="54" y="466" class="t" font-size="12" fill="#222222">• qemu_set_irq(s-&gt;irq, irq_level &amp; 1)  →  GICv3</text>
+  <text x="54" y="490" class="t tiny" fill="#666666">impl: qemu/hw/misc/axi-proxy.c  ·  qemu/hw/arm/virt.c (uvm-proxy machine prop)</text>
+
+  <!-- GICv3 -->
+  <rect x="40" y="530" width="230" height="52" rx="8" fill="#ffffff" stroke="#1565c0"/>
+  <text x="52" y="552" class="t" font-size="12" fill="#222222">GICv3: SPI 48 → INTID 80</text>
+  <text x="52" y="571" class="t" font-size="11" fill="#444444">→ EL1 IRQ vector → handler</text>
+  <line x1="155" y1="510" x2="155" y2="528" stroke="#1565c0" stroke-width="1.6" marker-end="url(#arrb)"/>
+  <text x="163" y="523" class="t tiny" fill="#1565c0">qemu_set_irq</text>
+
+  <!-- guest RAM -->
+  <rect x="300" y="530" width="240" height="52" rx="8" fill="#ffffff" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="312" y="551" class="t" font-size="12" fill="#222222">guest RAM (QEMU): memory-backend-file</text>
+  <text x="312" y="570" class="t" font-size="11" fill="#2e7d32">mem-path=/dev/shm/uvm_ram, share=on</text>
+
+  <!-- ===================== SHARED MEMORY ===================== -->
+  <rect x="580" y="80" width="320" height="540" rx="12" fill="#eefaf1" stroke="#2e7d32" stroke-width="2"/>
+  <text x="594" y="104" class="t boxtitle" font-size="16" fill="#1b5e20">Shared memory (mmap MAP_SHARED)</text>
+
+  <rect x="596" y="125" width="288" height="250" rx="8" fill="#ffffff" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="608" y="146" class="t boxtitle" font-size="12.5" fill="#1b5e20">/dev/shm/uvm_bridge  (432 B)</text>
+  <text x="608" y="169" class="mono" font-size="11" fill="#222222">BridgeHeader {</text>
+  <text x="608" y="185" class="mono" font-size="11" fill="#222222">  magic=0x55564D42, version=1,</text>
+  <text x="608" y="201" class="mono" font-size="11" fill="#222222">  struct_size, n_dev=8, ready,</text>
+  <text x="608" y="217" class="mono" font-size="11" fill="#222222">  ram_base, ram_size }</text>
+  <text x="608" y="240" class="mono" font-size="11" fill="#222222">BridgeDev[8] {</text>
+  <text x="608" y="256" class="mono" font-size="11" fill="#222222">  req_seq    // QEMU: +1</text>
+  <text x="608" y="272" class="mono" font-size="11" fill="#222222">  is_write, addr, size, wdata</text>
+  <text x="608" y="288" class="mono" font-size="11" fill="#222222">  rsp_seq    // SV: = req_seq</text>
+  <text x="608" y="304" class="mono" font-size="11" fill="#222222">  resp, rdata</text>
+  <text x="608" y="320" class="mono" font-size="11" fill="#222222">  irq_level  // SV: 0 / 1 }</text>
+  <text x="608" y="346" class="t tiny" fill="#666666">48 B per slot · __atomic release/acquire · futex wait/wake</text>
+  <text x="608" y="362" class="t tiny" fill="#666666">static_assert(sizeof(BridgeHeader)==432)</text>
+
+  <rect x="596" y="410" width="288" height="150" rx="8" fill="#ffffff" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="608" y="432" class="t boxtitle" font-size="12.5" fill="#1b5e20">/dev/shm/uvm_ram</text>
+  <text x="608" y="454" class="t small" fill="#222222">guest RAM image (256 MiB etc.)</text>
+  <text x="608" y="473" class="t small" fill="#222222">DMA data plane — zero copy</text>
+  <text x="608" y="492" class="t small" fill="#222222">guest CPU ↔ DUT DMA share bytes</text>
+  <text x="608" y="514" class="t small" fill="#2e7d32">✅ memory-backend-file share=on</text>
+  <text x="608" y="533" class="t small" fill="#2e7d32">✅ ddr-share test PASS</text>
+
+  <text x="594" y="596" class="t tiny" fill="#555555">control plane: fixed-size request/response slots</text>
+  <text x="594" y="610" class="t tiny" fill="#555555">data plane: direct byte access (mmap)</text>
+
+  <!-- ===================== SIMV PROCESS ===================== -->
+  <rect x="930" y="80" width="570" height="840" rx="12" fill="#faf3ff" stroke="#6a3d9a" stroke-width="2"/>
+  <text x="944" y="104" class="t boxtitle" font-size="16" fill="#4a148c">simv — VCS O-2018.09-SP2 + UVM (single thread)</text>
+
+  <!-- dpi_bridge -->
+  <rect x="950" y="125" width="530" height="155" rx="8" fill="#ffffff" stroke="#6a3d9a" stroke-width="1.6"/>
+  <text x="964" y="146" class="t boxtitle" font-size="13" fill="#4a148c">dpi_bridge.sv (uvm_component)</text>
+  <text x="964" y="168" class="t small" fill="#222222">• import "DPI-C" only (SV → C); no export</text>
+  <text x="964" y="186" class="t small" fill="#222222">• poll_loop: @(posedge aclk) dpi_bridge_poll()</text>
+  <text x="964" y="204" class="t small" fill="#222222">    → axi_master_driver.do_transfer() → dpi_bridge_rsp()</text>
+  <text x="964" y="222" class="t small" fill="#222222">• irq_loop: @(posedge aclk) vif.irq → dpi_bridge_set_irq()</text>
+  <text x="964" y="240" class="t small" fill="#222222">• plusargs: DPI_SHM / DPI_DEV / DPI_RAM / DPI_RAM_BASE / DPI_RAM_SIZE</text>
+  <text x="964" y="258" class="t small" fill="#222222">• dpi_bridge_ready() after DUT reset release</text>
+  <text x="964" y="274" class="t tiny" fill="#666666">①↔ uvm_bridge (poll/rsp)   ③← irq (set_irq → irq_level)</text>
+
+  <line x1="1215" y1="280" x2="1215" y2="313" stroke="#6a3d9a" stroke-width="1.8" marker-end="url(#arrp)"/>
+  <text x="1223" y="300" class="t tiny" fill="#6a3d9a">axi_item</text>
+
+  <!-- axi_master_agent -->
+  <rect x="990" y="315" width="450" height="52" rx="8" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="1002" y="336" class="t small" fill="#222222">axi_master_agent.sv — axi_master_driver (S_AXI master)</text>
+  <text x="1002" y="355" class="t tiny" fill="#555555">single-beat, 64-bit, byte lanes &amp; wstrb</text>
+
+  <line x1="1215" y1="367" x2="1215" y2="403" stroke="#6a3d9a" stroke-width="1.8" marker-end="url(#arrp)"/>
+  <text x="1223" y="390" class="t tiny" fill="#6a3d9a">S_AXI (AW/W/B, AR/R)</text>
+
+  <!-- DUT -->
+  <rect x="950" y="405" width="530" height="145" rx="8" fill="#ffffff" stroke="#6a3d9a" stroke-width="1.6"/>
+  <text x="964" y="427" class="t boxtitle" font-size="13" fill="#4a148c">DUT — regbank_dut (placeholder) [DONE] / USB3 ctrl [TODO M5]</text>
+  <text x="964" y="450" class="t small" fill="#222222">AXI4 slave S_AXI, 64-bit, 4 KiB register bank (aclk 250 MHz)</text>
+  <text x="964" y="469" class="t small" fill="#222222">0x00: ID = 0xdeadbeef      0x10..: RW registers</text>
+  <text x="964" y="488" class="t small" fill="#222222">0x40: irq control (bit0)   0x48: delayed irq after N aclk</text>
+  <text x="964" y="507" class="t small" fill="#222222">offset ≥ 0x1000 → SLVERR   M_AXI: not present yet (M5)</text>
+  <text x="964" y="530" class="t tiny" fill="#555555">irq output → dpi_bridge irq_loop (level)</text>
+
+  <!-- irq arrow DUT -> dpi_bridge -->
+  <polyline points="950,430 938,430 938,205 948,205" fill="none" stroke="#6a1b9a" stroke-width="1.6" marker-end="url(#arrp)"/>
+  <text x="906" y="300" class="t tiny" fill="#6a1b9a">③ irq level</text>
+
+  <!-- DUT -> axi_slave_ddr (dashed, planned) -->
+  <line x1="1215" y1="550" x2="1215" y2="598" stroke="#888888" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#arrgray)"/>
+  <text x="1223" y="580" class="t tiny" fill="#777777">② M_AXI (DMA) — to be wired in M5</text>
+
+  <!-- axi_slave_ddr -->
+  <rect x="950" y="600" width="530" height="220" rx="8" fill="#ffffff" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="964" y="622" class="t boxtitle" font-size="13" fill="#1b5e20">axi_slave_ddr.sv (M4 DONE)</text>
+  <text x="964" y="646" class="t small" fill="#222222">• INCR / FIXED / WRAP bursts, wstrb, narrow transfers</text>
+  <text x="964" y="666" class="t small" fill="#222222">• AW/W independent queues; outstanding AR; out-of-order by ID</text>
+  <text x="964" y="686" class="t small" fill="#222222">• 4KB crossing → SLVERR(2); out-of-range → DECERR(3)</text>
+  <text x="964" y="706" class="t small" fill="#222222">• backend: dpi_bridge_ram_valid/read64/write64 → mmap /dev/shm/uvm_ram</text>
+  <text x="964" y="726" class="t small" fill="#222222">• plusargs: DDR_RD_LATENCY, DDR_ID_LAT_STEP</text>
+  <text x="964" y="746" class="t small" fill="#222222">• unit test: sim/sv/ddr_tb.sv (9 cases, PASS)</text>
+  <text x="964" y="766" class="t small" fill="#222222">• data backed by shared RAM: same bytes as QEMU guest RAM</text>
+  <text x="964" y="790" class="t tiny" fill="#666666">②↔ /dev/shm/uvm_ram via DPI RAM accessors</text>
+
+  <!-- ===================== CROSS-PROCESS ARROWS ===================== -->
+  <!-- 1 req/rsp QEMU axi-proxy <-> uvm_bridge -->
+  <polyline points="540,355 562,355 562,255 594,255" fill="none" stroke="#1565c0" stroke-width="2"
+            marker-start="url(#arrb)" marker-end="url(#arrb)"/>
+  <text x="552" y="315" class="t tiny" fill="#1565c0" transform="rotate(-90 552 315)">① req / rsp (futex)</text>
+
+  <!-- 1 poll/rsp uvm_bridge <-> dpi_bridge ; 3 irq_level -->
+  <line x1="884" y1="235" x2="948" y2="235" stroke="#1565c0" stroke-width="2"
+        marker-start="url(#arrb)" marker-end="url(#arrb)"/>
+  <text x="882" y="226" class="t tiny" fill="#1565c0">① poll / rsp</text>
+  <text x="882" y="252" class="t tiny" fill="#6a1b9a">③ irq_level</text>
+
+  <!-- 2 guest RAM <-> uvm_ram -->
+  <polyline points="540,556 566,556 566,520 594,520" fill="none" stroke="#2e7d32" stroke-width="2"
+            marker-start="url(#arrg)" marker-end="url(#arrg)"/>
+  <text x="544" y="548" class="t tiny" fill="#2e7d32">share=on</text>
+
+  <!-- 2 axi_slave_ddr <-> uvm_ram (via DPI accessors) -->
+  <polyline points="950,700 910,700 910,485 886,485" fill="none" stroke="#2e7d32" stroke-width="2"
+            marker-start="url(#arrg)" marker-end="url(#arrg)"/>
+  <text x="916" y="600" class="t tiny" fill="#2e7d32" transform="rotate(-90 916 600)">② DPI RAM accessors (mmap)</text>
+
+  <!-- ===================== LEGEND ===================== -->
+  <rect x="20" y="650" width="880" height="150" rx="10" fill="#f7f7f7" stroke="#bbbbbb"/>
+  <text x="36" y="674" class="t boxtitle" font-size="14" fill="#333333">Legend / data paths</text>
+
+  <line x1="40" y1="698" x2="110" y2="698" stroke="#1565c0" stroke-width="2.2" marker-start="url(#arrb)" marker-end="url(#arrb)"/>
+  <text x="122" y="702" class="t small" fill="#222222">① control plane: MMIO request/response through BridgeDev slot + futex</text>
+
+  <line x1="40" y1="726" x2="110" y2="726" stroke="#2e7d32" stroke-width="2.2" marker-start="url(#arrg)" marker-end="url(#arrg)"/>
+  <text x="122" y="730" class="t small" fill="#222222">② data plane: shared RAM /dev/shm/uvm_ram (memory-backend-file share=on)</text>
+
+  <line x1="40" y1="754" x2="110" y2="754" stroke="#6a1b9a" stroke-width="2.2" marker-end="url(#arrp)"/>
+  <text x="122" y="758" class="t small" fill="#222222">③ interrupt: DUT irq → dpi_bridge_set_irq → irq_level → qemu_set_irq → GICv3</text>
+
+  <line x1="40" y1="782" x2="110" y2="782" stroke="#888888" stroke-width="2.2" stroke-dasharray="6,4" marker-end="url(#arrgray)"/>
+  <text x="122" y="786" class="t small" fill="#222222">planned (M5): real USB3 DUT M_AXI → axi_slave_ddr; Linux guest + DTB</text>
+
+  <text x="36" y="814" class="t tiny" fill="#666666">Verified: make smoke (M2) · make guest-smoke (bare-metal MMIO) · make irq-smoke (GICv3 IRQ) · make ddr-unit (DDR responder) · make ddr-share (QEMU shared RAM)</text>
+</svg>

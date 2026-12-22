@@ -1,0 +1,2 @@
+obj-m += vcore_dma_test.o
+obj-m += vcore_irq_inject.o

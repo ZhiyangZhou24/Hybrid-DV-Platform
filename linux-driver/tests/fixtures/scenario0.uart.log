@@ -1,0 +1,289 @@
+[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x411fd070]
+[    0.000000] Linux version 7.4.0-rc7-gd74658b96e25 (builder@localhost) (aarch64-linux-gnu-gcc (Ubuntu 11.4.0-1ubuntu1~22.04.4) 11.4.0, GNU ld (GNU Binutils for Ubuntu) 2.38) #1 SMP PREEMPT_DYNAMIC Mon Dec 21 14:12:37 CST 2026
+[    0.000000] KASLR enabled
+[    0.000000] random: crng init done
+[    0.000000] Machine model: linux,dummy-virt
+[    0.000000] efi: UEFI not found.
+[    0.000000] OF: reserved mem: Reserved memory: No reserved-memory node in the DT
+[    0.000000] NUMA: Faking a node at [mem 0x0000000040000000-0x000000004fffffff]
+[    0.000000] NODE_DATA(0) allocated [mem 0x4ff704c0-0x4ff72bbf]
+[    0.000000] cma: Reserved 32 MiB at 0x000000004de00000
+[    0.000000] psci: probing for conduit method from DT.
+[    0.000000] psci: PSCIv1.1 detected in firmware.
+[    0.000000] psci: Using standard PSCI v0.2 function IDs
+[    0.000000] psci: Trusted OS migration not required
+[    0.000000] psci: SMC Calling Convention v1.0
+[    0.000000] Zone ranges:
+[    0.000000]   DMA      [mem 0x0000000040000000-0x000000004fffffff]
+[    0.000000]   DMA32    empty
+[    0.000000]   Normal   empty
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000040000000-0x000000004fffffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000040000000-0x000000004fffffff]
+[    0.000000] percpu: Embedded 27 pages/cpu s69720 r8192 d32680 u110592
+[    0.000000] CPU features: detected: GICv3 CPU interface
+[    0.000000] CPU features: detected: Spectre-v2
+[    0.000000] CPU features: detected: Spectre-v3a
+[    0.000000] CPU features: detected: Spectre-v4
+[    0.000000] CPU features: detected: Spectre-BHB
+[    0.000000] CPU features: kernel page table isolation forced ON by KASLR
+[    0.000000] CPU features: detected: Kernel page table isolation (KPTI)
+[    0.000000] CPU features: detected: ARM erratum 1742098
+[    0.000000] CPU features: detected: ARM erratum 832075
+[    0.000000] CPU features: detected: ARM errata 1165522, 1319367, or 1530923
+[    0.000000] alternatives: applying boot alternatives
+[    0.000000] Kernel command line: console=ttyAMA0 rdinit=/init panic=-1
+[    0.000000] printk: log buffer data + meta data: 131072 + 458752 = 589824 bytes
+[    0.000000] Dentry cache hash table entries: 32768 (order: 6, 262144 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 16384 (order: 5, 131072 bytes, linear)
+[    0.000000] software IO TLB: SWIOTLB bounce buffer size adjusted to 0MB
+[    0.000000] software IO TLB: area num 1.
+[    0.000000] software IO TLB: mapped [mem 0x000000004fe9f000-0x000000004fedf000] (0MB)
+[    0.000000] Fallback order for Node 0: 0 
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 65536
+[    0.000000] Policy zone: DMA
+[    0.000000] mem auto-init: stack:off, heap alloc:off, heap free:off
+[    0.000000] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1
+[    0.000000] Dynamic Preempt: full
+[    0.000000] rcu: Preemptible hierarchical RCU implementation.
+[    0.000000] rcu: 	RCU event tracing is enabled.
+[    0.000000] rcu: 	RCU restricting CPUs from NR_CPUS=512 to nr_cpu_ids=1.
+[    0.000000] 	Trampoline variant of Tasks RCU enabled.
+[    0.000000] 	Tracing variant of Tasks RCU enabled.
+[    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[    0.000000] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1
+[    0.000000] RCU Tasks: Setting shift to 0 and lim to 1 rcu_task_cb_adjust=1 rcu_task_cpu_ids=1.
+[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+[    0.000000] GICv3: 256 SPIs implemented
+[    0.000000] GICv3: 0 Extended SPIs implemented
+[    0.000000] Root IRQ handler: gic_handle_irq
+[    0.000000] GICv3: GICv3 features: 16 PPIs
+[    0.000000] GICv3: GICD_CTLR.DS=1, SCR_EL3.FIQ=0
+[    0.000000] GICv3: CPU0: found redistributor 0 region 0:0x00000000080a0000
+[    0.000000] ITS [mem 0x08080000-0x0809ffff]
+[    0.000000] ITS@0x0000000008080000: allocated 8192 Devices @43850000 (indirect, esz 8, psz 64K, shr 1)
+[    0.000000] ITS@0x0000000008080000: allocated 8192 Interrupt Collections @43860000 (flat, esz 8, psz 64K, shr 1)
+[    0.000000] GICv3: using LPI property table @0x0000000043870000
+[    0.000000] GICv3: CPU0: using allocated LPI pending table @0x0000000043880000
+[    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.000000] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.000000] arch_timer: cp15 timer running at 62.50MHz (virt).
+[    0.000000] clocksource: arch_sys_counter: mask: 0x1ffffffffffffff max_cycles: 0x1cd42e208c, max_idle_ns: 881590405314 ns
+[    0.000075] sched_clock: 57 bits at 63MHz, resolution 16ns, wraps every 4398046511096ns
+[    0.009313] Console: colour dummy device 80x25
+[    0.012830] Calibrating delay loop (skipped), value calculated using timer frequency.. 125.00 BogoMIPS (lpj=250000)
+[    0.012940] pid_max: default: 32768 minimum: 301
+[    0.017126] VFS: Disk quotas dquot_6.6.0
+[    0.017228] VFS: Dquot-cache hash table entries: 512 (4096 bytes)
+[    0.017498] Mount-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.017529] Mountpoint-cache hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.026241] VFS: Finished mounting rootfs on nullfs
+[    0.059825] rcu: Hierarchical SRCU implementation.
+[    0.059863] rcu: 	Max phase no-delay instances is 1000.
+[    0.064117] EFI services will not be available.
+[    0.064582] smp: Bringing up secondary CPUs ...
+[    0.066015] smp: Brought up 1 node, 1 CPU
+[    0.066039] SMP: Total of 1 processors activated.
+[    0.066069] CPU: All CPU(s) started at EL1
+[    0.066321] CPU features: detected: 32-bit EL0 Support
+[    0.066333] CPU features: detected: 32-bit EL1 Support
+[    0.066402] CPU features: detected: CRC32 instructions
+[    0.066589] CPU features: detected: PMUv3
+[    0.079713] alternatives: applying system-wide alternatives
+[    0.105830] Memory: 168672K/262144K available (17792K kernel code, 5778K rwdata, 14728K rodata, 13568K init, 708K bss, 58800K reserved, 32768K cma-reserved)
+[    0.132496] devtmpfs: initialized
+[    0.153257] posixtimers hash table entries: 512 (order: 1, 8192 bytes, linear)
+[    0.153791] futex hash table entries: 256 (16384 bytes on 1 NUMA nodes, total 16 KiB, linear).
+[    0.156201] 2G module region forced by RANDOMIZE_MODULE_REGION_FULL
+[    0.156265] 0 pages in range for non-PLT usage
+[    0.156306] 511072 pages in range for PLT usage
+[    0.171283] DMI: not present or invalid.
+[    0.187754] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.200044] DMA: preallocated 128 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+[    0.200357] audit: initializing netlink subsys (disabled)
+[    0.201911] audit: type=2000 audit(0.184:1): state=initialized audit_enabled=0 res=1
+[    0.207925] thermal_sys: Registered thermal governor 'step_wise'
+[    0.207970] thermal_sys: Registered thermal governor 'power_allocator'
+[    0.208351] cpuidle: using governor menu
+[    0.209547] hw-breakpoint: found 6 breakpoint and 4 watchpoint registers.
+[    0.210157] ASID allocator initialised with 32768 entries
+[    0.217793] Serial: AMBA PL011 UART driver
+[    0.265566] 9000000.pl011: ttyAMA0 MMIO:0x0000000009000000 (irq = 13, base_baud = 0) is a PL011 rev1
+[    0.267787] printk: console [ttyAMA0] enabled
+[    0.293003] HugeTLB: registered 1.00 GiB page size, pre-allocated 0 pages
+[    0.293200] HugeTLB: 0 KiB vmemmap can be freed for a 1.00 GiB page
+[    0.293226] HugeTLB: registered 32.0 MiB page size, pre-allocated 0 pages
+[    0.293231] HugeTLB: 0 KiB vmemmap can be freed for a 32.0 MiB page
+[    0.293236] HugeTLB: registered 2.00 MiB page size, pre-allocated 0 pages
+[    0.293240] HugeTLB: 0 KiB vmemmap can be freed for a 2.00 MiB page
+[    0.293246] HugeTLB: registered 64.0 KiB page size, pre-allocated 0 pages
+[    0.293249] HugeTLB: 0 KiB vmemmap can be freed for a 64.0 KiB page
+[    0.302037] ACPI: Interpreter disabled.
+[    0.309683] iommu: Default domain type: Translated
+[    0.309717] iommu: DMA domain TLB invalidation policy: strict mode
+[    0.311445] SCSI subsystem initialized
+[    0.313258] usbcore: registered new interface driver usbfs
+[    0.313462] usbcore: registered new interface driver hub
+[    0.313617] usbcore: registered new device driver usb
+[    0.316034] pps_core: LinuxPPS API ver. 1 registered
+[    0.316048] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    0.316099] PTP clock support registered
+[    0.316456] EDAC MC: Ver: 3.0.0
+[    0.319347] scmi_core: SCMI protocol bus registered
+[    0.321713] FPGA manager framework
+[    0.333243] vgaarb: loaded
+[    0.335964] clocksource: Switched to clocksource arch_sys_counter
+[    0.355367] pnp: PnP ACPI: disabled
+[    0.356730] NET: Registered PF_INET protocol family
+[    0.357851] IP idents hash table entries: 4096 (order: 3, 32768 bytes, linear)
+[    0.361479] tcp_listen_portaddr_hash hash table entries: 256 (order: 0, 4096 bytes, linear)
+[    0.361717] TCP established hash table entries: 2048 (order: 2, 16384 bytes, linear)
+[    0.361873] TCP bind hash table entries: 2048 (order: 4, 65536 bytes, linear)
+[    0.362022] TCP: Hash tables configured (established 2048 bind 2048)
+[    0.362965] UDP hash table entries: 256 (order: 2, 16384 bytes, linear)
+[    0.364837] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    0.367244] RPC: Registered named UNIX socket transport module.
+[    0.367291] RPC: Registered udp transport module.
+[    0.367301] RPC: Registered tcp transport module.
+[    0.367307] RPC: Registered tcp-with-tls transport module.
+[    0.367315] RPC: Registered tcp NFSv4.1 backchannel transport module.
+[    0.367400] PCI: CLS 0 bytes, default 64
+[    0.368485] NET: Registered PF_INET6 protocol family
+[    0.374302] Segment Routing with IPv6
+[    0.374446] In-situ OAM (IOAM) with IPv6
+[    0.379465] Unpacking initramfs...
+[    0.380332] kvm [1]: HYP mode not available
+[    0.382946] Initialise system trusted keyrings
+[    0.389049] workingset: timestamp_bits=42 (anon: 37) max_order=16 bucket_order=0 (anon: 0)
+[    0.391156] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+[    0.396243] Key type nfs_keyring registered
+[    0.397123] NFS: Registering the id_resolver key type
+[    0.397181] Key type id_resolver registered
+[    0.397195] Key type id_legacy registered
+[    0.397487] nfs4filelayout_init: NFSv4 File Layout Driver Registering...
+[    0.397600] nfs4flexfilelayout_init: NFSv4 Flexfile Layout Driver Registering...
+[    0.402383] Key type asymmetric registered
+[    0.402441] Asymmetric key parser 'x509' registered
+[    0.402599] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 243)
+[    0.402717] io scheduler mq-deadline registered
+[    0.402778] io scheduler kyber registered
+[    0.403088] io scheduler bfq registered
+[    0.431590] Freeing initrd memory: 392K
+[    0.444885] pl061_gpio 9030000.pl061: PL061 GPIO chip registered
+[    0.448740] ledtrig-cpu: registered to indicate activity on CPUs
+[    0.452301] pci-host-generic 4010000000.pcie: host bridge /pcie@10000000 ranges:
+[    0.452889] pci-host-generic 4010000000.pcie:       IO 0x003eff0000..0x003effffff -> 0x0000000000
+[    0.453353] pci-host-generic 4010000000.pcie:      MEM 0x0010000000..0x003efeffff -> 0x0010000000
+[    0.453393] pci-host-generic 4010000000.pcie:      MEM 0x8000000000..0xffffffffff -> 0x8000000000
+[    0.454052] pci-host-generic 4010000000.pcie: Memory resource size exceeds max for 32 bits
+[    0.454586] pci-host-generic 4010000000.pcie: ECAM at [mem 0x4010000000-0x401fffffff] for [bus 00-ff]
+[    0.457169] pci-host-generic 4010000000.pcie: PCI host bridge to bus 0000:00
+[    0.457447] pci_bus 0000:00: root bus resource [bus 00-ff]
+[    0.457508] pci_bus 0000:00: root bus resource [io  0x0000-0xffff]
+[    0.457567] pci_bus 0000:00: root bus resource [mem 0x10000000-0x3efeffff]
+[    0.457577] pci_bus 0000:00: root bus resource [mem 0x8000000000-0xffffffffff]
+[    0.459023] pci 0000:00:00.0: [1b36:0008] type 00 class 0x060000 conventional PCI endpoint
+[    0.464556] pci 0000:00:01.0: [1af4:1000] type 00 class 0x020000 conventional PCI endpoint
+[    0.464813] pci 0000:00:01.0: BAR 0 [io  0x0000-0x001f]
+[    0.464861] pci 0000:00:01.0: BAR 1 [mem 0x00000000-0x00000fff]
+[    0.464895] pci 0000:00:01.0: BAR 4 [mem 0x00000000-0x00003fff 64bit pref]
+[    0.464979] pci 0000:00:01.0: ROM [mem 0x00000000-0x0003ffff pref]
+[    0.467157] pci 0000:00:01.0: ROM [mem 0x10000000-0x1003ffff pref]: assigned
+[    0.467389] pci 0000:00:01.0: BAR 4 [mem 0x8000000000-0x8000003fff 64bit pref]: assigned
+[    0.467530] pci 0000:00:01.0: BAR 1 [mem 0x10040000-0x10040fff]: assigned
+[    0.467552] pci 0000:00:01.0: BAR 0 [io  0x1000-0x101f]: assigned
+[    0.469043] pci_bus 0000:00: resource 4 [io  0x0000-0xffff]
+[    0.469073] pci_bus 0000:00: resource 5 [mem 0x10000000-0x3efeffff]
+[    0.469084] pci_bus 0000:00: resource 6 [mem 0x8000000000-0xffffffffff]
+[    0.522888] virtio-pci 0000:00:01.0: enabling device (0000 -> 0003)
+[    0.537144] Serial: 8250/16550 driver, 4 ports, IRQ sharing enabled
+[    0.545189] msm_serial: driver initialized
+[    0.546350] SuperH (H)SCI(F) driver initialized
+[    0.546715] STM32 USART driver initialized
+[    0.565898] loop: module loaded
+[    0.568324] megasas: 07.734.00.00-rc1
+[    0.572981] physmap-flash 0.flash: physmap platform flash device: [mem 0x00000000-0x03ffffff]
+[    0.574314] 0.flash: Found 2 x16 devices at 0x0 in 32-bit bank. Manufacturer ID 0x000000 Chip ID 0x000000
+[    0.574708] Intel/Sharp Extended Query Table at 0x0031
+[    0.575364] Using buffer write method
+[    0.576489] physmap-flash 0.flash: physmap platform flash device: [mem 0x04000000-0x07ffffff]
+[    0.576933] 0.flash: Found 2 x16 devices at 0x0 in 32-bit bank. Manufacturer ID 0x000000 Chip ID 0x000000
+[    0.576969] Intel/Sharp Extended Query Table at 0x0031
+[    0.577364] Using buffer write method
+[    0.577432] Concatenating MTD devices:
+[    0.577453] (0): "0.flash"
+[    0.577473] (1): "0.flash"
+[    0.577483] into device "0.flash"
+[    0.606839] tun: Universal TUN/TAP device driver, 1.6
+[    0.625219] VFIO - User Level meta-driver version: 0.3
+[    0.633062] usbcore: registered new interface driver usb-storage
+[    0.641949] rtc-pl031 9010000.pl031: registered as rtc0
+[    0.642545] rtc-pl031 9010000.pl031: setting system clock to 2026-12-21T07:57:20 UTC (1797839840)
+[    0.644845] i2c_dev: i2c /dev entries driver
+[    0.670434] usbcore: registered new interface driver usbhid
+[    0.670455] usbhid: USB HID core driver
+[    0.679690] hw perfevents: enabled with armv8_pmuv3 PMU driver, 7 (0,8000003f) counters available
+[    0.690275] NET: Registered PF_PACKET protocol family
+[    0.691147] Key type dns_resolver registered
+[    0.719947] registered taskstats version 1
+[    0.723531] Loading compiled-in X.509 certificates
+[    0.736142] Demotion targets for Node 0: null
+[    0.744752] input: gpio-keys as /devices/platform/gpio-keys/input/input0
+[    0.750089] clk: Disabling unused clocks
+[    0.750321] PM: genpd: Disabling unused power domains
+[    0.790563] Freeing unused kernel memory: 13568K
+[    0.798678] Checked W+X mappings: passed, no W+X pages found
+[    0.799022] Run /init as init process
+[VCORE_LINUX_INIT] start
+[VCORE_LINUX_INIT] kernel=Linux release=7.4.0-rc7-gd74658b96e25
+[    0.850362] vcore_dma: loading out-of-tree module taints kernel.
+[    0.856226] vcore-opentitan-dma e000000.vcore_dma: probe: regs=0x000000000e000000 irq=22 range=40000000..4fffffff
+[    0.856401] vcore-opentitan-dma e000000.vcore_dma: VCORE_DMA_SELFTEST: copy src_dma=0x0000000044b5f000 dst_dma=0x0000000044b60000 len=256 irq=22
+[    0.860612] vcore-opentitan-dma e000000.vcore_dma: VCORE_DMA_SELFTEST: error-path src_dma=0x0000000044b60000 dst_dma=0x0000000044b5f000 len=256 irq=22
+[    0.860997] vcore-opentitan-dma e000000.vcore_dma: VCORE_DMA_SELFTEST: error-path PASS (status=00000009 err=00000040)
+[    0.861030] vcore-opentitan-dma e000000.vcore_dma: VCORE_DMA_SELFTEST: PASS
+[    0.861718] vcore-opentitan-dma e000000.vcore_dma: registered dmaengine device dma0 (channel dma0chan0, irq=22)
+[VCORE_LINUX_INIT] finit_module /vcore_dma.ko params="" ret=0 errno=0 (Success)
+[    0.870519] VCORE_DMA_TEST: start scenario=0
+[    0.872587] VCORE_DMA_TEST: basic memcpy PASS
+[    0.873352] vcore-opentitan-dma e000000.vcore_dma: descriptor error: cookie=3 status=00000009 error_code=00000010 result=3 src=0x0000000040a00000 dst=0x0000000044b5c000 len=64 width=2
+[    0.873455] VCORE_DMA_TEST: error ordinary callback -> DMA_ERROR PASS
+[    0.873781] vcore-opentitan-dma e000000.vcore_dma: descriptor error: cookie=4 status=00000009 error_code=00000010 result=3 src=0x0000000040a00000 dst=0x0000000044b5c000 len=64 width=2
+[    0.873865] VCORE_DMA_TEST: error callback_result result=3 + DMA_ERROR PASS
+[    0.874184] vcore-opentitan-dma e000000.vcore_dma: descriptor error: cookie=5 status=00000009 error_code=00000010 result=3 src=0x0000000040a00000 dst=0x0000000044b5c000 len=64 width=2
+[    0.874547] VCORE_DMA_TEST: error polled -> DMA_ERROR PASS
+[    0.875497] VCORE_DMA_TEST: post-error next copy PASS
+[    0.877212] VCORE_DMA_TEST: range boundaries PASS
+[    0.878734] VCORE_DMA_TEST: unmap completed descriptor PASS
+[    0.878843] VCORE_DMA_TEST: unmap unsubmitted desc_free PASS
+[    0.878878] VCORE_DMA_TEST: mapping failure to_cnt cleanup PASS
+[    0.880964] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier start count=1
+[    0.881282] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier done status=00000002
+[    0.881448] VCORE_DMA_TEST: unmap canceled descriptor PASS
+[    0.882600] VCORE_DMA_TEST: basic memcpy PASS
+[    0.882624] VCORE_DMA_TEST: rejected submit cleanup + unmap PASS
+[    0.886118] VCORE_DMA_TEST: dependency chain PASS
+[    0.887863] VCORE_DMA_TEST: basic memcpy PASS
+[    0.887887] VCORE_DMA_TEST: unacked descriptor retention + ack PASS
+[    0.925117] VCORE_DMA_TEST: nonterminal IRQ ignored PASS
+[    0.925486] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier start count=2
+[    0.925720] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier done status=00000002
+[    0.959726] VCORE_DMA_TEST: late/duplicate IRQ isolation PASS
+[    0.960673] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier start count=3
+[    0.960914] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier done status=00000002
+[    0.981800] VCORE_DMA_TEST: in-flight terminate + immediate reuse PASS
+[    0.982232] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier start count=4
+[    0.982473] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier done status=00000002
+[    0.982538] VCORE_DMA_TEST: active/issued/submitted cancel order PASS
+[    0.982874] VCORE_DMA_TEST: cookie wrap sequence 2147483646 2147483647 1
+[    0.982938] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier start count=5
+[    0.983167] vcore-opentitan-dma e000000.vcore_dma: quiesce: barrier done status=00000002
+[    0.983213] VCORE_DMA_TEST: cookie wrap cancel order PASS
+[    0.983597] VCORE_DMA_TEST: PASS scenario=0
+[VCORE_LINUX_INIT] finit_module /vcore_dma_test.ko params="scenario=0" ret=0 errno=0 (Success)
+[VCORE_LINUX_INIT] vcore_dma_test module loaded
+[VCORE_LINUX_INIT] latency_stats: start_count=19 start_max_ns=265456 irq_count=20 irq_max_ns=655072 nonterminal_irq_count=4 barrier_count=5
+[VCORE_LINUX_INIT] PASS
+[VCORE_LINUX_INIT] uart_drain stdout_isatty=1 fd1_tcdrain=0 errno=0 tty_fd=3 tty_tcdrain=0 errno=0
+[    1.147294] reboot: Power down

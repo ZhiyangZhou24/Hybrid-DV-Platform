@@ -1,0 +1,263 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1120" viewBox="0 0 1600 1120">
+  <defs>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1565c0"/>
+    </marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7d32"/>
+    </marker>
+    <marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6a1b9a"/>
+    </marker>
+    <marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1b3a5c"/>
+    </marker>
+    <style>
+      .t  { font-family: "DejaVu Sans", Arial, Helvetica, sans-serif; }
+      .mono { font-family: "DejaVu Sans Mono", Consolas, monospace; }
+      .bt { font-weight: bold; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1120" fill="#ffffff"/>
+  <text x="800" y="32" text-anchor="middle" class="t" font-size="24" font-weight="bold" fill="#1a237e">OpenTitan DMA Co-Simulation — Verilator harness vs VCS + UVM (Structure &amp; Data Flow)</text>
+  <text x="800" y="56" text-anchor="middle" class="t" font-size="12.5" fill="#555555">Same QEMU / guest / DUT wrapper / shared memory / DPI ABI; only the simulator-side call layer differs</text>
+
+  <!-- ===================== PANEL A: VERILATOR ===================== -->
+  <rect x="20" y="70" width="760" height="1020" rx="12" fill="#eef5ff" stroke="#2f5d8a" stroke-width="2"/>
+  <text x="36" y="98" class="t bt" font-size="17" fill="#0d47a1">A. make dma-verilator-qemu (no VCS)</text>
+  <text x="36" y="116" class="t" font-size="11.5" fill="#40566e">Verilator 5.038 + sv/dma_qemu_tb.sv (non-UVM harness) + +define+SYNTHESIS</text>
+
+  <!-- QEMU A -->
+  <rect x="40" y="130" width="720" height="150" rx="8" fill="#ffffff" stroke="#1565c0" stroke-width="1.8"/>
+  <text x="52" y="151" class="t bt" font-size="12.5" fill="#0d47a1">QEMU process (identical in A and B) — qemu-system-aarch64, axi-proxy patch</text>
+  <rect x="52" y="165" width="210" height="74" rx="6" fill="#eef5ff" stroke="#1565c0"/>
+  <text x="62" y="186" class="t bt" font-size="11.5" fill="#222222">guest/dma_test.elf</text>
+  <text x="62" y="203" class="t" font-size="10.5" fill="#444444">bare-metal AArch64</text>
+  <text x="62" y="219" class="t" font-size="10.5" fill="#444444">MMIO + GICv3 (EL1)</text>
+  <rect x="300" y="165" width="200" height="74" rx="6" fill="#ffffff" stroke="#1565c0"/>
+  <text x="310" y="185" class="t bt" font-size="11.5" fill="#0d47a1">axi-proxy (sysbus)</text>
+  <text x="310" y="202" class="t" font-size="10.5" fill="#444444">0x0e000000 / 64 KiB</text>
+  <text x="310" y="218" class="t" font-size="10.5" fill="#444444">futex wait on rsp_seq</text>
+  <rect x="540" y="165" width="200" height="74" rx="6" fill="#faf3ff" stroke="#6a1b9a"/>
+  <text x="550" y="185" class="t bt" font-size="11.5" fill="#4a148c">GICv3 SPI 48 / INTID 80</text>
+  <text x="550" y="202" class="t" font-size="10.5" fill="#444444">qemu_set_irq → pending</text>
+  <text x="550" y="218" class="t" font-size="10.5" fill="#444444">EL1 IRQ vector → handler</text>
+  <line x1="262" y1="202" x2="298" y2="202" stroke="#1565c0" stroke-width="1.8" marker-end="url(#ab)"/>
+  <text x="264" y="194" class="t" font-size="9.5" fill="#1565c0">MMIO</text>
+  <line x1="500" y1="202" x2="538" y2="202" stroke="#6a1b9a" stroke-width="1.8" marker-end="url(#ap)"/>
+  <text x="502" y="194" class="t" font-size="9.5" fill="#6a1b9a">irq (3)</text>
+  <polyline points="640,239 640,256 157,256 157,241" fill="none" stroke="#6a1b9a" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#ap)"/>
+  <text x="360" y="251" class="t" font-size="9.5" fill="#6a1b9a">GICv3 IRQ exception (3)</text>
+
+  <!-- SHM A -->
+  <rect x="60" y="320" width="270" height="80" rx="8" fill="#eefaf1" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="72" y="341" class="t bt" font-size="12" fill="#1b5e20">/dev/shm/uvm_bridge (432 B)</text>
+  <text x="72" y="358" class="t" font-size="10.2" fill="#333333">BridgeHeader + BridgeDev[8]</text>
+  <text x="72" y="374" class="t" font-size="10.2" fill="#333333">req_seq/rsp_seq/resp/irq_level</text>
+  <text x="72" y="390" class="t" font-size="9.5" fill="#555555">futex + release/acquire</text>
+  <rect x="430" y="320" width="310" height="80" rx="8" fill="#eefaf1" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="442" y="341" class="t bt" font-size="12" fill="#1b5e20">/dev/shm/uvm_ram (256 MiB)</text>
+  <text x="442" y="358" class="t" font-size="10.2" fill="#333333">guest RAM image</text>
+  <text x="442" y="374" class="t" font-size="10.2" fill="#333333">memory-backend-file, share=on</text>
+  <text x="442" y="390" class="t" font-size="10.2" fill="#2e7d32">CPU ↔ DMA responder same pages</text>
+
+  <!-- arrows QEMU <-> SHM A -->
+  <polyline points="400,239 400,295 195,295 195,318" fill="none" stroke="#1565c0" stroke-width="1.8" marker-start="url(#ab)" marker-end="url(#ab)"/>
+  <text x="205" y="288" class="t" font-size="9.5" fill="#1565c0">(1) req/rsp (futex)</text>
+  <polyline points="157,239 157,280 585,280 585,318" fill="none" stroke="#2e7d32" stroke-width="1.8" marker-start="url(#ag)" marker-end="url(#ag)"/>
+  <text x="300" y="275" class="t" font-size="9.5" fill="#2e7d32">shared file (share=on)</text>
+
+  <!-- Simulator A -->
+  <rect x="40" y="440" width="720" height="630" rx="8" fill="#ffffff" stroke="#6a3d9a" stroke-width="1.8"/>
+  <text x="52" y="462" class="t bt" font-size="13" fill="#4a148c">Verilator process: Vdma_qemu_tb (non-UVM harness)</text>
+
+  <rect x="56" y="480" width="290" height="270" rx="8" fill="#faf3ff" stroke="#6a3d9a" stroke-width="1.6"/>
+  <text x="68" y="501" class="t bt" font-size="12" fill="#4a148c">dma_qemu_tb.sv (module)</text>
+  <text x="68" y="522" class="t" font-size="10.2" fill="#222222">init:</text>
+  <text x="78" y="537" class="t" font-size="10.2" fill="#222222">dpi_bridge_attach()</text>
+  <text x="78" y="552" class="t" font-size="10.2" fill="#222222">dpi_bridge_set_ram() / ram_map()</text>
+  <text x="78" y="567" class="t" font-size="10.2" fill="#222222">dpi_bridge_ready()</text>
+  <text x="68" y="588" class="t" font-size="10.2" fill="#222222">poll_loop (@posedge aclk):</text>
+  <text x="78" y="603" class="t" font-size="10.2" fill="#222222">dpi_bridge_poll() [DPI import]</text>
+  <text x="78" y="618" class="t" font-size="10.2" fill="#222222">axi_write()/axi_read() BFM tasks</text>
+  <text x="78" y="633" class="t" font-size="10.2" fill="#222222">dpi_bridge_rsp() [DPI import]</text>
+  <text x="68" y="654" class="t" font-size="10.2" fill="#222222">irq_loop (@posedge aclk):</text>
+  <text x="78" y="669" class="t" font-size="10.2" fill="#222222">irq → dpi_bridge_set_irq() [DPI]</text>
+  <text x="68" y="694" class="t" font-size="9.5" fill="#555555">+ inline AXI BFM (no UVM classes)</text>
+
+  <!-- Wrapper A -->
+  <rect x="390" y="480" width="350" height="350" rx="8" fill="#eefaf1" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="402" y="500" class="t bt" font-size="12" fill="#1b5e20">dma_dut_wrapper.sv (same in A and B)</text>
+  <rect x="406" y="510" width="318" height="74" rx="6" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="416" y="529" class="t bt" font-size="11.5" fill="#1b5e20">axi2tlul_bridge.sv</text>
+  <text x="416" y="546" class="t" font-size="10" fill="#333333">AXI4 slave → TL-UL host (8B split, wstrb→a_mask)</text>
+  <text x="416" y="562" class="t" font-size="10" fill="#333333">tlul_cmd_intg_gen → a_user cmd/data integrity</text>
+  <text x="416" y="577" class="t" font-size="9.5" fill="#666666">d_error → AXI SLVERR</text>
+  <rect x="406" y="596" width="318" height="100" rx="6" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="416" y="615" class="t bt" font-size="11.5" fill="#1b5e20">OpenTitan dma (48 RTL files)</text>
+  <text x="416" y="633" class="t" font-size="10" fill="#333333">tl_d: CSR slave (TL-UL, 32-bit, 512B)</text>
+  <text x="416" y="649" class="t" font-size="10" fill="#333333">host_tl_h: TL-UL master for DMA memory</text>
+  <text x="416" y="665" class="t" font-size="10" fill="#333333">intr_dma_done / chunk_done / error</text>
+  <text x="416" y="682" class="t" font-size="9.5" fill="#666666">ctn / sys / lsio / alert / racl tied off</text>
+  <rect x="406" y="708" width="318" height="100" rx="6" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="416" y="727" class="t bt" font-size="11.5" fill="#1b5e20">tlul_mem_shared.sv</text>
+  <text x="416" y="745" class="t" font-size="10" fill="#333333">TL-UL slave: Get / PutFull / PutPartial</text>
+  <text x="416" y="761" class="t" font-size="10" fill="#333333">tlul_rsp_intg_gen → response integrity</text>
+  <text x="416" y="777" class="t" font-size="10" fill="#333333">DPI ram_base/size/valid/read32/write32</text>
+  <text x="416" y="794" class="t" font-size="9.5" fill="#666666">out-of-range → d_error (DmaBusErr)</text>
+  <line x1="565" y1="584" x2="565" y2="594" stroke="#2e7d32" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="570" y="592" class="t" font-size="9" fill="#2e7d32">tl_d</text>
+  <line x1="565" y1="696" x2="565" y2="706" stroke="#2e7d32" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="570" y="704" class="t" font-size="9" fill="#2e7d32">host_tl_h</text>
+
+  <!-- connections simulator A -->
+  <line x1="200" y1="402" x2="200" y2="478" stroke="#1565c0" stroke-width="1.9" marker-start="url(#ab)" marker-end="url(#ab)"/>
+  <text x="210" y="424" class="t" font-size="9.8" fill="#1565c0">(1) DPI: attach/ready/poll/rsp/set_irq</text>
+  <line x1="585" y1="402" x2="585" y2="478" stroke="#2e7d32" stroke-width="1.9" marker-start="url(#ag)" marker-end="url(#ag)"/>
+  <text x="595" y="424" class="t" font-size="9.8" fill="#2e7d32">(2) DPI ram accessors (tlul_mem_shared)</text>
+  <line x1="348" y1="560" x2="388" y2="560" stroke="#6a3d9a" stroke-width="1.8" marker-start="url(#ap)" marker-end="url(#ap)"/>
+  <text x="352" y="552" class="t" font-size="9.2" fill="#4a148c">S_AXI</text>
+  <line x1="406" y1="640" x2="348" y2="640" stroke="#6a1b9a" stroke-width="1.7" marker-end="url(#ap)"/>
+  <text x="354" y="632" class="t" font-size="9.2" fill="#6a1b9a">irq (3)</text>
+
+  <text x="56" y="860" class="t bt" font-size="11.5" fill="#333333">Verilator build/run specifics</text>
+  <text x="56" y="880" class="t" font-size="10.2" fill="#222222">• verilator --binary --timing -Wno-fatal --top-module dma_qemu_tb</text>
+  <text x="56" y="896" class="t" font-size="10.2" fill="#222222">• +define+SYNTHESIS ⇒ prim_assert macros dummy (OpenTitan SVA not checked)</text>
+  <text x="56" y="912" class="t" font-size="10.2" fill="#222222">• dpi_bridge.c compiled as C++ (Verilator); same DPI functions as VCS path</text>
+  <text x="56" y="928" class="t" font-size="10.2" fill="#222222">• script creates /dev/shm/uvm_ram 256MiB, starts harness then QEMU with</text>
+  <text x="56" y="944" class="t" font-size="10.2" fill="#222222">  -object memory-backend-file,id=ram,size=256M,mem-path=/dev/shm/uvm_ram,share=on</text>
+  <text x="56" y="960" class="t" font-size="10.2" fill="#222222">• checks UART "[guest] DMA PASS" and harness log "irq -> 1"/"irq -> 0"</text>
+
+  <!-- ===================== PANEL B: VCS + UVM ===================== -->
+  <rect x="820" y="70" width="760" height="1020" rx="12" fill="#faf3ff" stroke="#6a3d9a" stroke-width="2"/>
+  <text x="836" y="98" class="t bt" font-size="17" fill="#4a148c">B. make dma-smoke (VCS + UVM)</text>
+  <text x="836" y="116" class="t" font-size="11.5" fill="#555555">VCS O-2018.09 + UVM 1.1d + tb_dma_top / uvm_env / dpi_bridge / axi_master_agent</text>
+
+  <!-- QEMU B -->
+  <rect x="840" y="130" width="720" height="150" rx="8" fill="#ffffff" stroke="#1565c0" stroke-width="1.8"/>
+  <text x="852" y="151" class="t bt" font-size="12.5" fill="#0d47a1">QEMU process (identical in A and B) — qemu-system-aarch64, axi-proxy patch</text>
+  <rect x="852" y="165" width="210" height="74" rx="6" fill="#eef5ff" stroke="#1565c0"/>
+  <text x="862" y="186" class="t bt" font-size="11.5" fill="#222222">guest/dma_test.elf</text>
+  <text x="862" y="203" class="t" font-size="10.5" fill="#444444">bare-metal AArch64</text>
+  <text x="862" y="219" class="t" font-size="10.5" fill="#444444">MMIO + GICv3 (EL1)</text>
+  <rect x="1100" y="165" width="200" height="74" rx="6" fill="#ffffff" stroke="#1565c0"/>
+  <text x="1110" y="185" class="t bt" font-size="11.5" fill="#0d47a1">axi-proxy (sysbus)</text>
+  <text x="1110" y="202" class="t" font-size="10.5" fill="#444444">0x0e000000 / 64 KiB</text>
+  <text x="1110" y="218" class="t" font-size="10.5" fill="#444444">futex wait on rsp_seq</text>
+  <rect x="1340" y="165" width="200" height="74" rx="6" fill="#faf3ff" stroke="#6a1b9a"/>
+  <text x="1350" y="185" class="t bt" font-size="11.5" fill="#4a148c">GICv3 SPI 48 / INTID 80</text>
+  <text x="1350" y="202" class="t" font-size="10.5" fill="#444444">qemu_set_irq → pending</text>
+  <text x="1350" y="218" class="t" font-size="10.5" fill="#444444">EL1 IRQ vector → handler</text>
+  <line x1="1062" y1="202" x2="1098" y2="202" stroke="#1565c0" stroke-width="1.8" marker-end="url(#ab)"/>
+  <text x="1064" y="194" class="t" font-size="9.5" fill="#1565c0">MMIO</text>
+  <line x1="1300" y1="202" x2="1338" y2="202" stroke="#6a1b9a" stroke-width="1.8" marker-end="url(#ap)"/>
+  <text x="1302" y="194" class="t" font-size="9.5" fill="#6a1b9a">irq (3)</text>
+  <polyline points="1440,239 1440,256 957,256 957,241" fill="none" stroke="#6a1b9a" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#ap)"/>
+  <text x="1160" y="251" class="t" font-size="9.5" fill="#6a1b9a">GICv3 IRQ exception (3)</text>
+
+  <!-- SHM B -->
+  <rect x="860" y="320" width="270" height="80" rx="8" fill="#eefaf1" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="872" y="341" class="t bt" font-size="12" fill="#1b5e20">/dev/shm/uvm_bridge (432 B)</text>
+  <text x="872" y="358" class="t" font-size="10.2" fill="#333333">BridgeHeader + BridgeDev[8]</text>
+  <text x="872" y="374" class="t" font-size="10.2" fill="#333333">req_seq/rsp_seq/resp/irq_level</text>
+  <text x="872" y="390" class="t" font-size="9.5" fill="#555555">futex + release/acquire</text>
+  <rect x="1230" y="320" width="310" height="80" rx="8" fill="#eefaf1" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="1242" y="341" class="t bt" font-size="12" fill="#1b5e20">/dev/shm/uvm_ram (256 MiB)</text>
+  <text x="1242" y="358" class="t" font-size="10.2" fill="#333333">guest RAM image</text>
+  <text x="1242" y="374" class="t" font-size="10.2" fill="#333333">memory-backend-file, share=on</text>
+  <text x="1242" y="390" class="t" font-size="10.2" fill="#2e7d32">CPU ↔ DMA responder same pages</text>
+
+  <!-- arrows QEMU <-> SHM B -->
+  <polyline points="1200,239 1200,295 995,295 995,318" fill="none" stroke="#1565c0" stroke-width="1.8" marker-start="url(#ab)" marker-end="url(#ab)"/>
+  <text x="1005" y="288" class="t" font-size="9.5" fill="#1565c0">(1) req/rsp (futex)</text>
+  <polyline points="957,239 957,280 1385,280 1385,318" fill="none" stroke="#2e7d32" stroke-width="1.8" marker-start="url(#ag)" marker-end="url(#ag)"/>
+  <text x="1100" y="275" class="t" font-size="9.5" fill="#2e7d32">shared file (share=on)</text>
+
+  <!-- Simulator B -->
+  <rect x="840" y="440" width="720" height="630" rx="8" fill="#ffffff" stroke="#6a3d9a" stroke-width="1.8"/>
+  <text x="852" y="462" class="t bt" font-size="13" fill="#4a148c">simv_dma — VCS + UVM (single-threaded simulator)</text>
+
+  <!-- UVM stack left col -->
+  <rect x="856" y="478" width="290" height="86" rx="8" fill="#faf3ff" stroke="#6a3d9a" stroke-width="1.5"/>
+  <text x="868" y="497" class="t bt" font-size="11.5" fill="#4a148c">tb_dma_top.sv + uvm_env / dma_smoke_test</text>
+  <text x="868" y="514" class="t" font-size="10" fill="#222222">tb_dma_top: 250MHz aclk, reset, run_test()</text>
+  <text x="868" y="530" class="t" font-size="10" fill="#222222">cosim_env: axi_master_agent + dpi_bridge</text>
+  <text x="868" y="547" class="t" font-size="10" fill="#222222">dma_smoke_test: objection/phase (keeps alive)</text>
+
+  <rect x="856" y="580" width="290" height="210" rx="8" fill="#faf3ff" stroke="#6a3d9a" stroke-width="1.5"/>
+  <text x="868" y="599" class="t bt" font-size="11.5" fill="#4a148c">dpi_bridge.sv (uvm_component)</text>
+  <text x="868" y="617" class="t" font-size="9.8" fill="#222222">build: config_db get s_axi_vif/irq_vif;</text>
+  <text x="868" y="632" class="t" font-size="9.8" fill="#222222">       plusargs DPI_SHM/DEV/RAM*</text>
+  <text x="868" y="649" class="t" font-size="9.8" fill="#222222">run_phase: attach → set_ram/ram_map</text>
+  <text x="868" y="664" class="t" font-size="9.8" fill="#222222">       → wait aresetn → dpi_bridge_ready()</text>
+  <text x="868" y="681" class="t" font-size="9.8" fill="#222222">poll_loop: @(posedge aclk)</text>
+  <text x="874" y="696" class="t" font-size="9.8" fill="#222222">dpi_bridge_poll() → axi_item</text>
+  <text x="874" y="711" class="t" font-size="9.8" fill="#222222">→ drv.do_transfer(it) → dpi_bridge_rsp()</text>
+  <text x="868" y="728" class="t" font-size="9.8" fill="#222222">irq_loop: @(posedge aclk) vif.irq</text>
+  <text x="874" y="743" class="t" font-size="9.8" fill="#222222">→ dpi_bridge_set_irq()</text>
+  <text x="868" y="766" class="t" font-size="9.5" fill="#555555">same DPI imports as dma_qemu_tb</text>
+
+  <rect x="856" y="810" width="290" height="120" rx="8" fill="#faf3ff" stroke="#6a3d9a" stroke-width="1.5"/>
+  <text x="868" y="829" class="t bt" font-size="11.5" fill="#4a148c">axi_master_agent.sv / axi_item.sv</text>
+  <text x="868" y="847" class="t" font-size="10" fill="#222222">axi_master_driver.do_transfer(it)</text>
+  <text x="868" y="863" class="t" font-size="10" fill="#222222">do_write() / do_read():</text>
+  <text x="868" y="878" class="t" font-size="10" fill="#222222">AW/W/B and AR/R handshakes</text>
+  <text x="868" y="894" class="t" font-size="10" fill="#222222">single-beat, 64-bit, byte lanes/wstrb</text>
+  <text x="868" y="914" class="t" font-size="9.5" fill="#555555">uvm_info "[DPI_BR]" logging</text>
+
+  <!-- Wrapper B -->
+  <rect x="1190" y="478" width="350" height="350" rx="8" fill="#eefaf1" stroke="#2e7d32" stroke-width="1.6"/>
+  <text x="1202" y="498" class="t bt" font-size="12" fill="#1b5e20">dma_dut_wrapper.sv (same in A and B)</text>
+  <rect x="1206" y="510" width="318" height="74" rx="6" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="1216" y="529" class="t bt" font-size="11.5" fill="#1b5e20">axi2tlul_bridge.sv</text>
+  <text x="1216" y="546" class="t" font-size="10" fill="#333333">AXI4 slave → TL-UL host (8B split, wstrb→a_mask)</text>
+  <text x="1216" y="562" class="t" font-size="10" fill="#333333">tlul_cmd_intg_gen → a_user cmd/data integrity</text>
+  <text x="1216" y="577" class="t" font-size="9.5" fill="#666666">d_error → AXI SLVERR</text>
+  <rect x="1206" y="596" width="318" height="100" rx="6" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="1216" y="615" class="t bt" font-size="11.5" fill="#1b5e20">OpenTitan dma (48 RTL files)</text>
+  <text x="1216" y="633" class="t" font-size="10" fill="#333333">tl_d: CSR slave (TL-UL, 32-bit, 512B)</text>
+  <text x="1216" y="649" class="t" font-size="10" fill="#333333">host_tl_h: TL-UL master for DMA memory</text>
+  <text x="1216" y="665" class="t" font-size="10" fill="#333333">intr_dma_done / chunk_done / error</text>
+  <text x="1216" y="682" class="t" font-size="9.5" fill="#666666">ctn / sys / lsio / alert / racl tied off</text>
+  <rect x="1206" y="708" width="318" height="100" rx="6" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="1216" y="727" class="t bt" font-size="11.5" fill="#1b5e20">tlul_mem_shared.sv</text>
+  <text x="1216" y="745" class="t" font-size="10" fill="#333333">TL-UL slave: Get / PutFull / PutPartial</text>
+  <text x="1216" y="761" class="t" font-size="10" fill="#333333">tlul_rsp_intg_gen → response integrity</text>
+  <text x="1216" y="777" class="t" font-size="10" fill="#333333">DPI ram_base/size/valid/read32/write32</text>
+  <text x="1216" y="794" class="t" font-size="9.5" fill="#666666">out-of-range → d_error (DmaBusErr)</text>
+  <line x1="1365" y1="584" x2="1365" y2="594" stroke="#2e7d32" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="1370" y="592" class="t" font-size="9" fill="#2e7d32">tl_d</text>
+  <line x1="1365" y1="696" x2="1365" y2="706" stroke="#2e7d32" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="1370" y="704" class="t" font-size="9" fill="#2e7d32">host_tl_h</text>
+
+  <!-- connections simulator B -->
+  <line x1="1000" y1="564" x2="1000" y2="578" stroke="#6a3d9a" stroke-width="1.6" marker-end="url(#ap)"/>
+  <text x="1006" y="574" class="t" font-size="8.5" fill="#4a148c">env</text>
+  <line x1="1000" y1="790" x2="1000" y2="808" stroke="#6a3d9a" stroke-width="1.7" marker-end="url(#ap)"/>
+  <text x="1006" y="802" class="t" font-size="9" fill="#4a148c">drv.do_transfer()</text>
+
+  <!-- DPI arrow along left margin to uvm_bridge -->
+  <polyline points="860,360 848,360 848,600 866,600" fill="none" stroke="#1565c0" stroke-width="1.9" marker-start="url(#ab)" marker-end="url(#ab)"/>
+  <text x="870" y="424" class="t" font-size="9.8" fill="#1565c0">(1) DPI: dpi_bridge_attach/ready/poll/rsp/set_irq</text>
+  <line x1="1375" y1="402" x2="1375" y2="476" stroke="#2e7d32" stroke-width="1.9" marker-start="url(#ag)" marker-end="url(#ag)"/>
+  <text x="1385" y="424" class="t" font-size="9.8" fill="#2e7d32">(2) DPI ram accessors (tlul_mem_shared)</text>
+
+  <!-- driver -> wrapper s_axi -->
+  <polyline points="1146,850 1178,850 1178,548 1204,548" fill="none" stroke="#6a3d9a" stroke-width="1.8" marker-start="url(#ap)" marker-end="url(#ap)"/>
+  <text x="1182" y="730" class="t" font-size="9.2" fill="#4a148c" transform="rotate(-90 1182 730)">s_axi_if (AXI4)</text>
+  <!-- irq from dma to dpi_bridge -->
+  <line x1="1206" y1="660" x2="1148" y2="660" stroke="#6a1b9a" stroke-width="1.7" marker-end="url(#ap)"/>
+  <text x="1154" y="652" class="t" font-size="9.2" fill="#6a1b9a">irq (3)</text>
+
+  <text x="856" y="960" class="t bt" font-size="11.5" fill="#333333">VCS / UVM build &amp; run specifics</text>
+  <text x="856" y="978" class="t" font-size="10" fill="#222222">• vcs -full64 -sverilog -assert svaext -ntb_opts uvm -timescale=1ns/1ps -debug_pp -Mdir=csrc_dma</text>
+  <text x="856" y="993" class="t" font-size="10" fill="#222222">  -CFLAGS "..." +incdir+sv +incdir+$OT_DIR/hw/ip/prim/rtl &lt;48 RTL files&gt; sv/tb_dma_top.sv dpi_bridge.c</text>
+  <text x="856" y="1008" class="t" font-size="10" fill="#222222">• OpenTitan prim_assert enabled (SVA assertions active), UVM logging via uvm_info "[DPI_BR]"</text>
+  <text x="856" y="1023" class="t" font-size="10" fill="#222222">• dma_smoke.py: QEMU + guest/dma_test.elf; checks UART "[guest] DMA PASS" and simv log</text>
+  <text x="856" y="1038" class="t" font-size="10" fill="#222222">  (CONTROL write 0x80000100, STATUS write 0x2e, etc.) → DMA SMOKE: PASS</text>
+
+  <!-- legend -->
+  <rect x="20" y="1100" width="1560" height="0" fill="none"/>
+</svg>

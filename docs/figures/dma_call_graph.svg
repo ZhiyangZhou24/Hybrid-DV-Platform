@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1010" viewBox="0 0 1600 1010">
+  <defs>
+    <marker id="cb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1565c0"/>
+    </marker>
+    <marker id="cg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7d32"/>
+    </marker>
+    <marker id="cp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6a1b9a"/>
+    </marker>
+    <marker id="ck" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1b3a5c"/>
+    </marker>
+    <style>
+      .t  { font-family: "DejaVu Sans", Arial, Helvetica, sans-serif; }
+      .mono { font-family: "DejaVu Sans Mono", Consolas, monospace; }
+      .bt { font-weight: bold; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1010" fill="#ffffff"/>
+  <text x="800" y="32" text-anchor="middle" class="t" font-size="23" font-weight="bold" fill="#1a237e">OpenTitan DMA Co-Simulation — Function Call Relationship (DPI-C)</text>
+  <text x="800" y="54" text-anchor="middle" class="t" font-size="12.5" fill="#555555">A (Verilator) and B (VCS + UVM) call the same import "DPI-C" functions in sim/bridge/dpi_bridge.c; direction is always SV → C</text>
+
+  <!-- ============ PANEL A ============ -->
+  <rect x="20" y="70" width="470" height="860" rx="10" fill="#eef5ff" stroke="#2f5d8a" stroke-width="2"/>
+  <text x="34" y="95" class="t bt" font-size="15.5" fill="#0d47a1">A. Verilator (no VCS): dma_qemu_tb.sv</text>
+  <text x="34" y="112" class="t" font-size="10.5" fill="#40566e">Non-UVM module; initial loops call DPI imports directly</text>
+
+  <rect x="40" y="125" width="430" height="315" rx="8" fill="#ffffff" stroke="#6a3d9a" stroke-width="1.5"/>
+  <text x="52" y="146" class="t bt" font-size="12" fill="#4a148c">dma_qemu_tb.sv (module) — call sites</text>
+  <text x="52" y="168" class="t" font-size="10.2" fill="#222222">initial #1 — init (time 0):</text>
+  <text x="62" y="185" class="t" font-size="10.2" fill="#222222">dpi_bridge_attach("/dev/shm/uvm_bridge", 0)</text>
+  <text x="62" y="202" class="t" font-size="10.2" fill="#222222">dpi_bridge_set_ram(0x40000000, 0x10000000)</text>
+  <text x="62" y="219" class="t" font-size="10.2" fill="#222222">dpi_bridge_ram_map("/dev/shm/uvm_ram")</text>
+  <text x="62" y="236" class="t" font-size="10.2" fill="#222222">dpi_bridge_ready(0)</text>
+  <text x="52" y="260" class="t" font-size="10.2" fill="#222222">initial #2 — poll_loop (forever @(posedge aclk)):</text>
+  <text x="62" y="277" class="t" font-size="10.2" fill="#222222">if (dpi_bridge_poll(0, seq, addr, sz, wr, wd))</text>
+  <text x="72" y="294" class="t" font-size="10.2" fill="#222222">if (wr) axi_write(addr, wd[31:0]);</text>
+  <text x="72" y="311" class="t" font-size="10.2" fill="#222222">else    axi_read(addr, rdata);</text>
+  <text x="72" y="328" class="t" font-size="10.2" fill="#222222">dpi_bridge_rsp(0, seq, rdata, 0);</text>
+  <text x="52" y="352" class="t" font-size="10.2" fill="#222222">initial #3 — irq_loop (forever @(posedge aclk)):</text>
+  <text x="62" y="369" class="t" font-size="10.2" fill="#222222">if (irq !== last) dpi_bridge_set_irq(0, irq);</text>
+  <text x="52" y="400" class="t" font-size="9.5" fill="#555555">inline AXI BFM tasks: axi_write() / axi_read()</text>
+  <text x="52" y="417" class="t" font-size="9.5" fill="#555555">(no UVM classes, no uvm_component / phase)</text>
+
+  <!-- A SV module boxes -->
+  <text x="40" y="482" class="t bt" font-size="11.5" fill="#333333">SV modules (identical in A and B)</text>
+  <rect x="56" y="500" width="180" height="70" rx="6" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="66" y="520" class="t bt" font-size="11" fill="#4a148c">axi2tlul_bridge.sv</text>
+  <text x="66" y="537" class="t" font-size="9.8" fill="#333333">AXI4 slave → TL-UL host</text>
+  <text x="66" y="553" class="t" font-size="9.8" fill="#333333">tlul_cmd_intg_gen</text>
+  <rect x="260" y="500" width="194" height="70" rx="6" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="270" y="520" class="t bt" font-size="11" fill="#4a148c">OpenTitan dma</text>
+  <text x="270" y="537" class="t" font-size="9.8" fill="#333333">48 RTL files; tl_d CSR</text>
+  <text x="270" y="553" class="t" font-size="9.8" fill="#333333">host_tl_h master</text>
+  <rect x="56" y="590" width="180" height="78" rx="6" fill="#ffffff" stroke="#2e7d32" stroke-width="1.4"/>
+  <text x="66" y="609" class="t bt" font-size="11" fill="#1b5e20">tlul_mem_shared.sv</text>
+  <text x="66" y="626" class="t" font-size="9.8" fill="#333333">TL-UL slave responder</text>
+  <text x="66" y="642" class="t" font-size="9.8" fill="#333333">tlul_rsp_intg_gen</text>
+  <text x="66" y="658" class="t" font-size="9.8" fill="#2e7d32">DPI RAM accessors</text>
+
+  <line x1="146" y1="442" x2="146" y2="498" stroke="#6a3d9a" stroke-width="1.7" marker-end="url(#cp)"/>
+  <text x="154" y="472" class="t" font-size="9.3" fill="#4a148c">s_axi_if (AXI BFM)</text>
+  <line x1="236" y1="535" x2="258" y2="535" stroke="#6a3d9a" stroke-width="1.7" marker-end="url(#cp)"/>
+  <text x="238" y="528" class="t" font-size="8.8" fill="#4a148c">tl_d</text>
+  <polyline points="357,570 392,570 392,628 238,628" fill="none" stroke="#6a3d9a" stroke-width="1.7" marker-end="url(#cp)"/>
+  <text x="330" y="622" class="t" font-size="8.8" fill="#4a148c">host_tl_h</text>
+  <line x1="420" y1="500" x2="420" y2="442" stroke="#6a1b9a" stroke-width="1.7" marker-end="url(#cp)"/>
+  <text x="426" y="472" class="t" font-size="8.8" fill="#6a1b9a">irq</text>
+
+  <!-- A <-> C arrows -->
+  <line x1="472" y1="270" x2="536" y2="270" stroke="#1565c0" stroke-width="2" marker-start="url(#cb)" marker-end="url(#cb)"/>
+  <text x="478" y="262" class="t" font-size="9.5" fill="#1565c0">DPI-C</text>
+  <line x1="238" y1="630" x2="536" y2="630" stroke="#2e7d32" stroke-width="2" marker-start="url(#cg)" marker-end="url(#cg)"/>
+  <text x="300" y="622" class="t" font-size="9.5" fill="#2e7d32">DPI RAM accessors (ram_valid/read32/write32)</text>
+
+  <!-- ============ MIDDLE: DPI C ============ -->
+  <rect x="520" y="70" width="560" height="860" rx="10" fill="#f7f7f7" stroke="#888888" stroke-width="2"/>
+  <text x="534" y="95" class="t bt" font-size="15.5" fill="#333333">DPI-C layer — shared by A and B</text>
+  <text x="534" y="112" class="t" font-size="10.5" fill="#555555">import "DPI-C" declarations in cosim_dpi.svh / ram_dpi.svh</text>
+
+  <rect x="540" y="125" width="520" height="630" rx="8" fill="#ffffff" stroke="#888888" stroke-width="1.5"/>
+  <text x="552" y="147" class="t bt" font-size="12.5" fill="#333333">sim/bridge/dpi_bridge.c — imported C functions</text>
+  <text x="552" y="172" class="t bt" font-size="11" fill="#1565c0">Control plane (/dev/shm/uvm_bridge)</text>
+  <text x="562" y="192" class="mono" font-size="10.2" fill="#222222">dpi_bridge_attach(path, dev)</text>
+  <text x="572" y="208" class="t" font-size="9.8" fill="#444444">→ open/mmap /dev/shm/uvm_bridge; validate magic/version/size</text>
+  <text x="562" y="227" class="mono" font-size="10.2" fill="#222222">dpi_bridge_set_ram(base, size)</text>
+  <text x="572" y="242" class="t" font-size="9.8" fill="#444444">→ BridgeHeader.ram_base / ram_size</text>
+  <text x="562" y="261" class="mono" font-size="10.2" fill="#222222">dpi_bridge_ram_map(path)</text>
+  <text x="572" y="276" class="t" font-size="9.8" fill="#444444">→ mmap /dev/shm/uvm_ram → g_ram</text>
+  <text x="562" y="295" class="mono" font-size="10.2" fill="#222222">dpi_bridge_ready(dev)</text>
+  <text x="572" y="310" class="t" font-size="9.8" fill="#444444">→ BridgeHeader.ready = 1</text>
+  <text x="562" y="334" class="mono" font-size="10.2" fill="#1565c0">dpi_bridge_poll(dev, &amp;seq, &amp;addr, &amp;size, &amp;is_write, &amp;wdata)</text>
+  <text x="572" y="350" class="t" font-size="9.8" fill="#444444">← read req_seq/rsp_seq; return request fields</text>
+  <text x="562" y="374" class="mono" font-size="10.2" fill="#1565c0">dpi_bridge_rsp(dev, seq, rdata, resp)</text>
+  <text x="572" y="390" class="t" font-size="9.8" fill="#444444">→ write rdata/resp; rsp_seq=seq (release); FUTEX_WAKE</text>
+  <text x="562" y="414" class="mono" font-size="10.2" fill="#1565c0">dpi_bridge_set_irq(dev, level)</text>
+  <text x="572" y="430" class="t" font-size="9.8" fill="#444444">→ BridgeDev.irq_level (QEMU samples → qemu_set_irq)</text>
+
+  <text x="552" y="465" class="t bt" font-size="11" fill="#2e7d32">Data plane (/dev/shm/uvm_ram)</text>
+  <text x="562" y="486" class="mono" font-size="10.2" fill="#222222">dpi_bridge_ram_base() / dpi_bridge_ram_size()</text>
+  <text x="562" y="510" class="mono" font-size="10.2" fill="#222222">dpi_bridge_ram_valid(off, len)</text>
+  <text x="572" y="526" class="t" font-size="9.8" fill="#444444">→ bounds check against BridgeHeader.ram_size</text>
+  <text x="562" y="550" class="mono" font-size="10.2" fill="#222222">dpi_bridge_ram_read32/read64(off)</text>
+  <text x="562" y="569" class="mono" font-size="10.2" fill="#222222">dpi_bridge_ram_write32/write64(off, data, strb)</text>
+  <text x="572" y="585" class="t" font-size="9.8" fill="#444444">→ access mmap'ed g_ram (byte strobe for write)</text>
+
+  <text x="552" y="616" class="t bt" font-size="11" fill="#333333">Callers of the same functions</text>
+  <text x="562" y="636" class="t" font-size="10" fill="#222222">A: dma_qemu_tb.sv init / poll_loop / irq_loop</text>
+  <text x="562" y="653" class="t" font-size="10" fill="#222222">B: dpi_bridge.sv build/run/poll_loop/irq_loop;</text>
+  <text x="572" y="670" class="t" font-size="10" fill="#222222">tlul_mem_shared.sv calls the RAM accessors</text>
+  <text x="552" y="700" class="t" font-size="9.8" fill="#555555">All declarations use import "DPI-C"; there is NO export "DPI-C"</text>
+  <text x="552" y="717" class="t" font-size="9.8" fill="#555555">in the SV→C direction; C never calls back into the simulator.</text>
+
+  <!-- SHM boxes -->
+  <rect x="540" y="795" width="240" height="92" rx="7" fill="#eefaf1" stroke="#2e7d32" stroke-width="1.5"/>
+  <text x="552" y="815" class="t bt" font-size="11.5" fill="#1b5e20">/dev/shm/uvm_bridge</text>
+  <text x="552" y="832" class="t" font-size="9.8" fill="#333333">BridgeHeader + BridgeDev[8]</text>
+  <text x="552" y="848" class="t" font-size="9.8" fill="#333333">req_seq/rsp_seq/resp/rdata</text>
+  <text x="552" y="864" class="t" font-size="9.8" fill="#333333">irq_level</text>
+  <text x="552" y="880" class="t" font-size="9.3" fill="#555555">QEMU axi-proxy waits on rsp_seq (futex)</text>
+  <rect x="800" y="795" width="260" height="92" rx="7" fill="#eefaf1" stroke="#2e7d32" stroke-width="1.5"/>
+  <text x="812" y="815" class="t bt" font-size="11.5" fill="#1b5e20">/dev/shm/uvm_ram</text>
+  <text x="812" y="832" class="t" font-size="9.8" fill="#333333">guest RAM image (256 MiB)</text>
+  <text x="812" y="848" class="t" font-size="9.8" fill="#333333">QEMU: memory-backend-file, share=on</text>
+  <text x="812" y="864" class="t" font-size="9.8" fill="#333333">SIM: mmap'ed by dpi_bridge_ram_map()</text>
+  <text x="812" y="880" class="t" font-size="9.3" fill="#555555">DMA DMA ↔ guest CPU same bytes</text>
+
+  <line x1="600" y1="757" x2="600" y2="793" stroke="#1565c0" stroke-width="1.8" marker-end="url(#cb)"/>
+  <text x="608" y="780" class="t" font-size="9.2" fill="#1565c0">shm slot ops / futex wake</text>
+  <line x1="960" y1="757" x2="960" y2="793" stroke="#2e7d32" stroke-width="1.8" marker-end="url(#cg)"/>
+  <text x="968" y="780" class="t" font-size="9.2" fill="#2e7d32">mmap RAM access</text>
+
+  <text x="534" y="915" class="t" font-size="9.5" fill="#555555">QEMU process (both A and B): axi-proxy uses uvm_bridge; guest and DMA use uvm_ram</text>
+
+  <!-- ============ PANEL B ============ -->
+  <rect x="1110" y="70" width="470" height="860" rx="10" fill="#faf3ff" stroke="#6a3d9a" stroke-width="2"/>
+  <text x="1124" y="95" class="t bt" font-size="15.5" fill="#4a148c">B. VCS + UVM (simv_dma)</text>
+  <text x="1124" y="112" class="t" font-size="10.5" fill="#555555">tb_dma_top → run_test → dma_smoke_test / cosim_env</text>
+
+  <rect x="1124" y="125" width="440" height="335" rx="8" fill="#ffffff" stroke="#6a3d9a" stroke-width="1.5"/>
+  <text x="1136" y="146" class="t bt" font-size="12" fill="#4a148c">dpi_bridge.sv (uvm_component) — call sites</text>
+  <text x="1136" y="167" class="t" font-size="10" fill="#222222">build_phase: config_db get s_axi_vif / irq_vif;</text>
+  <text x="1146" y="183" class="t" font-size="10" fill="#222222">plusargs DPI_SHM / DPI_DEV / DPI_RAM*</text>
+  <text x="1136" y="205" class="t" font-size="10" fill="#222222">run_phase:</text>
+  <text x="1146" y="222" class="t" font-size="10" fill="#222222">dpi_bridge_attach(...)</text>
+  <text x="1146" y="239" class="t" font-size="10" fill="#222222">dpi_bridge_set_ram(...) / dpi_bridge_ram_map(...)</text>
+  <text x="1146" y="256" class="t" font-size="10" fill="#222222">wait aresetn; dpi_bridge_ready(dev)</text>
+  <text x="1136" y="280" class="t" font-size="10" fill="#222222">poll_loop (forever @(posedge aclk)):</text>
+  <text x="1146" y="297" class="t" font-size="10" fill="#222222">if (dpi_bridge_poll(dev, seq, addr, sz, wr, wd))</text>
+  <text x="1156" y="314" class="t" font-size="10" fill="#222222">it = axi_item::create();</text>
+  <text x="1156" y="331" class="t" font-size="10" fill="#222222">drv.do_transfer(it);</text>
+  <text x="1156" y="348" class="t" font-size="10" fill="#222222">dpi_bridge_rsp(dev, seq, it.rdata, it.resp);</text>
+  <text x="1136" y="372" class="t" font-size="10" fill="#222222">irq_loop (forever @(posedge aclk)):</text>
+  <text x="1146" y="389" class="t" font-size="10" fill="#222222">if (irq_vif.irq !== last)</text>
+  <text x="1156" y="406" class="t" font-size="10" fill="#222222">dpi_bridge_set_irq(dev, last);</text>
+  <text x="1136" y="435" class="t" font-size="9.5" fill="#555555">uvm_info "[DPI_BR]" logging; UVM phases/objection</text>
+
+  <rect x="1124" y="480" width="440" height="118" rx="8" fill="#ffffff" stroke="#6a3d9a" stroke-width="1.5"/>
+  <text x="1136" y="500" class="t bt" font-size="11.5" fill="#4a148c">axi_master_agent.sv / axi_item.sv</text>
+  <text x="1136" y="520" class="t" font-size="10" fill="#222222">axi_master_driver.do_transfer(it)</text>
+  <text x="1136" y="537" class="t" font-size="10" fill="#222222">→ do_write() / do_read(): AXI4 AW/W/B, AR/R handshakes</text>
+  <text x="1136" y="554" class="t" font-size="10" fill="#222222">→ s_axi_if (64-bit, single-beat, byte lanes &amp; wstrb)</text>
+  <text x="1136" y="577" class="t" font-size="9.5" fill="#555555">replaces A's inline axi_write()/axi_read() BFM tasks</text>
+
+  <rect x="1124" y="620" width="200" height="70" rx="6" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="1134" y="640" class="t bt" font-size="11" fill="#4a148c">axi2tlul_bridge.sv</text>
+  <text x="1134" y="657" class="t" font-size="9.8" fill="#333333">tlul_cmd_intg_gen</text>
+  <text x="1134" y="673" class="t" font-size="9.8" fill="#333333">AXI → TL-UL</text>
+  <rect x="1350" y="620" width="214" height="70" rx="6" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="1360" y="640" class="t bt" font-size="11" fill="#4a148c">OpenTitan dma</text>
+  <text x="1360" y="657" class="t" font-size="9.8" fill="#333333">tl_d CSR; host_tl_h</text>
+  <text x="1360" y="673" class="t" font-size="9.8" fill="#333333">48 RTL files</text>
+  <rect x="1124" y="710" width="220" height="78" rx="6" fill="#ffffff" stroke="#2e7d32" stroke-width="1.4"/>
+  <text x="1134" y="729" class="t bt" font-size="11" fill="#1b5e20">tlul_mem_shared.sv</text>
+  <text x="1134" y="746" class="t" font-size="9.8" fill="#333333">TL-UL slave; tlul_rsp_intg_gen</text>
+  <text x="1134" y="762" class="t" font-size="9.8" fill="#2e7d32">DPI ram_valid/read32/write32</text>
+  <text x="1134" y="778" class="t" font-size="9.5" fill="#555555">OOR → d_error</text>
+
+  <line x1="1250" y1="462" x2="1250" y2="478" stroke="#6a3d9a" stroke-width="1.7" marker-end="url(#cp)"/>
+  <text x="1258" y="474" class="t" font-size="8.8" fill="#4a148c">drv.do_transfer(it)</text>
+  <line x1="1200" y1="598" x2="1200" y2="618" stroke="#6a3d9a" stroke-width="1.7" marker-end="url(#cp)"/>
+  <text x="1208" y="613" class="t" font-size="8.8" fill="#4a148c">s_axi_if (AXI4)</text>
+  <line x1="1324" y1="655" x2="1348" y2="655" stroke="#6a3d9a" stroke-width="1.7" marker-end="url(#cp)"/>
+  <text x="1326" y="648" class="t" font-size="8.8" fill="#4a148c">tl_d</text>
+  <polyline points="1400,690 1400,702 1280,702 1280,708" fill="none" stroke="#6a3d9a" stroke-width="1.6" marker-end="url(#cp)"/>
+  <text x="1330" y="698" class="t" font-size="8.5" fill="#4a148c">host_tl_h</text>
+  <polyline points="1564,655 1572,655 1572,300 1566,300" fill="none" stroke="#6a1b9a" stroke-width="1.6" marker-end="url(#cp)"/>
+  <text x="1544" y="332" class="t" font-size="8.8" fill="#6a1b9a">irq</text>
+  <text x="1136" y="818" class="t" font-size="9.5" fill="#555555">dma irq (done/chunk/error OR) → wrapper irq → dpi_bridge.sv irq_loop</text>
+
+  <!-- B <-> C arrows -->
+  <line x1="1122" y1="270" x2="1062" y2="270" stroke="#1565c0" stroke-width="2" marker-start="url(#cb)" marker-end="url(#cb)"/>
+  <text x="1068" y="262" class="t" font-size="9.5" fill="#1565c0">DPI-C</text>
+  <line x1="1122" y1="640" x2="1062" y2="640" stroke="#2e7d32" stroke-width="2" marker-start="url(#cg)" marker-end="url(#cg)"/>
+  <text x="1068" y="632" class="t" font-size="9.5" fill="#2e7d32">DPI RAM</text>
+
+  <!-- legend -->
+  <rect x="20" y="950" width="1560" height="48" rx="8" fill="#f7f7f7" stroke="#bbbbbb"/>
+  <line x1="40" y1="974" x2="100" y2="974" stroke="#1565c0" stroke-width="2.2" marker-start="url(#cb)" marker-end="url(#cb)"/>
+  <text x="110" y="978" class="t" font-size="10" fill="#222222">DPI control-plane import call (SV → C)</text>
+  <line x1="430" y1="974" x2="490" y2="974" stroke="#2e7d32" stroke-width="2.2" marker-start="url(#cg)" marker-end="url(#cg)"/>
+  <text x="500" y="978" class="t" font-size="10" fill="#222222">DPI shared-RAM accessor call (SV → C)</text>
+  <line x1="830" y1="974" x2="890" y2="974" stroke="#6a3d9a" stroke-width="2.2" marker-end="url(#cp)"/>
+  <text x="900" y="978" class="t" font-size="10" fill="#222222">SV module / function call</text>
+  <text x="1130" y="978" class="t" font-size="10" fill="#555555">Same DUT/QEMU/SHM/DPI functions; A calls them from a module, B from UVM components</text>
+  <text x="40" y="1003" class="t" font-size="9.5" fill="#666666">Verilator build: +define+SYNTHESIS (prim_assert dummy) · VCS build: -assert svaext (assertions active) + -ntb_opts uvm (UVM 1.1d)</text>
+</svg>

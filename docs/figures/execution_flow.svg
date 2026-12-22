@@ -1,0 +1,323 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1660" height="1190" viewBox="0 0 1660 1190">
+  <defs>
+    <marker id="arr_blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1565c0"/>
+    </marker>
+    <marker id="arr_orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#e65100"/>
+    </marker>
+    <marker id="arr_purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6a1b9a"/>
+    </marker>
+    <marker id="arr_green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7d32"/>
+    </marker>
+    <marker id="arr_dark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#555555"/>
+    </marker>
+    <marker id="arr_red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#bf360c"/>
+    </marker>
+    <marker id="arr_gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#777777"/>
+    </marker>
+    <style>
+      .t { font-family: "Noto Sans CJK SC", "Noto Sans", "DejaVu Sans", Arial, sans-serif; fill: #222222; }
+      .mono { font-family: "Noto Sans Mono CJK SC", "Noto Sans Mono", "DejaVu Sans Mono", Consolas, monospace; }
+      .title { font-size: 24px; font-weight: bold; fill: #102a43; }
+      .subtitle { font-size: 13px; fill: #53626f; }
+      .panel-title { font-size: 16px; font-weight: bold; }
+      .panel-sub { font-size: 11.5px; fill: #53626f; }
+      .boxtitle { font-size: 13px; font-weight: bold; fill: #102a43; }
+      .body { font-size: 11.5px; }
+      .small { font-size: 10.5px; }
+      .tiny { font-size: 9.8px; }
+      .arrow-label { font-size: 10.5px; font-weight: bold; }
+    </style>
+  </defs>
+
+  <rect width="1660" height="1190" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="20" y="38" class="t title">QEMU ↔ UVM/SV 协同仿真：两个世界的程序流与调用关系</text>
+  <text x="20" y="62" class="t subtitle">控制面（MMIO 事务）/ 数据面（DMA 共享 RAM）/ 反馈面（IRQ 信号）；2026-12-18 版（多 producer + requester_id/MemTxAttrs 透传）</text>
+
+  <!-- ================= QEMU PANEL ================= -->
+  <rect x="20" y="84" width="540" height="692" rx="12" fill="#eef5ff" stroke="#2f5d8a" stroke-width="2"/>
+  <text x="36" y="112" class="t panel-title" fill="#1b3a5c">① QEMU 进程（软件世界 / master 侧）</text>
+  <text x="36" y="132" class="t panel-sub">多个 caller 线程：SMP vCPU、外部 DMA/设备线程；axi-proxy + bridge_client</text>
+
+  <!-- Q1 guest/master -->
+  <rect x="36" y="146" width="508" height="62" rx="8" fill="#ffffff" stroke="#2f5d8a"/>
+  <text x="50" y="169" class="t boxtitle">guest 软件 / 外部 DMA（master）</text>
+  <text x="50" y="187" class="t body">vCPU 执行 MMIO：0x0e000000 + offset（ldr / str）</text>
+  <text x="50" y="202" class="t small">或外部 DMA/设备线程发起地址空间访问，携带 MemTxAttrs</text>
+
+  <!-- Q2 proxy -->
+  <rect x="36" y="230" width="508" height="84" rx="8" fill="#ffffff" stroke="#2f5d8a"/>
+  <text x="50" y="252" class="t boxtitle mono">axi_proxy_read/write(opaque, addr, size, attrs)</text>
+  <text x="50" y="271" class="t body mono">→ axi_proxy_xfer(..., MemTxAttrs attrs)</text>
+  <text x="50" y="287" class="t body mono">填 BridgeTxn: flags/size/addr/wdata/wstrb</text>
+  <text x="50" y="303" class="t small mono">master_id = requester_id[15:0]; attr = bridge_attr_pack(...)</text>
+
+  <!-- Q3 bridge_client -->
+  <rect x="36" y="336" width="508" height="136" rx="8" fill="#ffffff" stroke="#2f5d8a"/>
+  <text x="50" y="358" class="t boxtitle mono">bridge_client_xfer(BridgeTxn, &amp;BridgeRsp)</text>
+  <text x="50" y="377" class="t body mono">lock → credit 等待 (in_flight ≤ 16) → seq = ++next_seq</text>
+  <text x="50" y="393" class="t body mono">注册 waiter → req_push(req_q) → in_flight++ → unlock</text>
+  <text x="50" y="409" class="t body mono">bql_unlock() → 在本请求 waiter(rsp_cond) 上等待</text>
+  <text x="50" y="431" class="t small" fill="#6a1b9a">（发起线程仍阻塞；BQL 已释放，其他 vCPU / DMA / timer / MMIO 可运行）</text>
+  <text x="50" y="449" class="t small" fill="#6a1b9a">（等待发生在 c-&gt;lock 外；不阻塞其他 producer 入队）</text>
+
+  <!-- Q4 return -->
+  <rect x="36" y="496" width="508" height="68" rx="8" fill="#ffffff" stroke="#2f5d8a"/>
+  <text x="50" y="518" class="t boxtitle">响应回来 → 继续执行</text>
+  <text x="50" y="537" class="t body mono">dispatcher 唤醒 waiter → bql_lock() → MemTxResult</text>
+  <text x="50" y="553" class="t small">返回 rdata/resp（错误 → MEMTX_ERROR）→ guest 的 MMIO 指令完成</text>
+
+  <!-- Q5 dispatcher -->
+  <rect x="36" y="592" width="244" height="116" rx="8" fill="#f3e5f5" stroke="#6a1b9a"/>
+  <text x="50" y="614" class="t boxtitle">QEMU dispatcher 线程</text>
+  <text x="50" y="633" class="t small mono">futex wait(rsp_wake)</text>
+  <text x="50" y="648" class="t small mono">bridge_dev_rsp_pop()</text>
+  <text x="50" y="663" class="t small mono">按 seq 查找 waiter</text>
+  <text x="50" y="678" class="t small">填 rdata/resp → cond wake</text>
+  <text x="50" y="693" class="t small">in_flight-- / 唤醒 credit 等待者</text>
+
+  <!-- Q6 other threads -->
+  <rect x="300" y="592" width="244" height="116" rx="8" fill="#ffffff" stroke="#2f5d8a" stroke-dasharray="5 3"/>
+  <text x="314" y="614" class="t boxtitle">其他 QEMU 执行流（并发）</text>
+  <text x="314" y="633" class="t small">其他 vCPU：纯 RAM 代码可继续</text>
+  <text x="314" y="648" class="t small">其 MMIO 也走 Q2 → Q3</text>
+  <text x="314" y="663" class="t small">外部 DMA 线程：同样走 Q2 → Q3</text>
+  <text x="314" y="678" class="t small">timer / BH / main loop 可运行</text>
+  <text x="314" y="693" class="t small">（BQL 已由等待线程释放）</text>
+
+  <!-- ================= SHARED MEMORY PANEL ================= -->
+  <rect x="600" y="84" width="250" height="692" rx="12" fill="#fff8e1" stroke="#b28704" stroke-width="2"/>
+  <text x="614" y="112" class="t panel-title" fill="#7a5800">共享内存（两进程 mmap）</text>
+  <text x="614" y="132" class="t panel-sub">控制面 + 信号面 + 数据面</text>
+
+  <!-- M1 bridge header -->
+  <rect x="614" y="146" width="222" height="272" rx="8" fill="#ffffff" stroke="#b28704"/>
+  <text x="626" y="168" class="t boxtitle mono">/dev/shm/uvm_bridge</text>
+  <text x="626" y="188" class="t body mono">BridgeHeader 11040B</text>
+  <text x="626" y="205" class="t body mono">dev[8].req_q[16]</text>
+  <text x="626" y="220" class="t small mono">  BridgeTxn 56B</text>
+  <text x="626" y="238" class="t body mono">dev[8].rsp_q[16]</text>
+  <text x="626" y="253" class="t small mono">  BridgeRsp 24B</text>
+  <text x="626" y="271" class="t body mono">rsp_wake (futex)</text>
+  <text x="626" y="289" class="t body mono">signals: 64 + 64 level</text>
+  <text x="626" y="305" class="t small mono">  events[64] + seq</text>
+  <text x="626" y="323" class="t body mono">caps: MASTER_ATTRS</text>
+  <text x="626" y="345" class="t small mono">master_id = requester_id</text>
+  <text x="626" y="360" class="t small mono">attr = MemTxAttrs bits</text>
+  <text x="626" y="382" class="t tiny" fill="#777777">ABI v2 布局不变（语义扩展）</text>
+  <text x="626" y="398" class="t tiny" fill="#777777">SPSC req/rsp ring + QEMU 锁</text>
+
+  <!-- M2 flow conventions -->
+  <rect x="614" y="440" width="222" height="182" rx="8" fill="#ffffff" stroke="#b28704"/>
+  <text x="626" y="462" class="t boxtitle">流控 / 顺序约定</text>
+  <text x="626" y="481" class="t small">QEMU 锁内：seq + req_push</text>
+  <text x="626" y="497" class="t small">in_flight ≤ 16（credit 背压）</text>
+  <text x="626" y="513" class="t small">dispatcher 唯一 pop rsp</text>
+  <text x="626" y="529" class="t small">SV 单消费者 poll_txn</text>
+  <text x="626" y="545" class="t small">rsp 携带原 seq</text>
+  <text x="626" y="561" class="t small">→ waiter 按 seq 精确唤醒</text>
+  <text x="626" y="583" class="t tiny" fill="#777777">多 QEMU 进程需 ABI v3</text>
+  <text x="626" y="598" class="t tiny" fill="#777777">（MPSC / req_space / owner）</text>
+
+  <!-- M3 note -->
+  <rect x="614" y="640" width="222" height="92" rx="8" fill="#fff3e0" stroke="#b28704" stroke-dasharray="4 3"/>
+  <text x="626" y="662" class="t boxtitle">关键点</text>
+  <text x="626" y="681" class="t small">慢 SV → credit 背压，不丢请求</text>
+  <text x="626" y="697" class="t small">SV 永不响应 → 本请求永久阻塞</text>
+  <text x="626" y="713" class="t small">（无 timeout；其他线程可继续）</text>
+
+  <!-- ================= SIMULATOR PANEL ================= -->
+  <rect x="880" y="84" width="760" height="692" rx="12" fill="#eefbf1" stroke="#2e7d32" stroke-width="2"/>
+  <text x="896" y="112" class="t panel-title" fill="#1b5e20">② 仿真器进程（SV/UVM 硬件世界）</text>
+  <text x="896" y="132" class="t panel-sub">VCS simv / Verilator harness；DPI 调用只走 import "DPI-C"（SV → C）</text>
+
+  <!-- S1 poll loop -->
+  <rect x="900" y="146" width="720" height="108" rx="8" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="914" y="169" class="t boxtitle mono">dpi_bridge.sv :: poll_loop（每个 posedge aclk）</text>
+  <text x="914" y="189" class="t body mono">dpi_bridge.c :: dpi_bridge_poll_txn()   [DPI-C, SV→C]</text>
+  <text x="914" y="207" class="t body">从 req_q 弹出请求 → 生成 axi_item（含 master_id / attr / prot）</text>
+  <text x="914" y="224" class="t small">Debug/Finish 页（0xF000..0xF0FF）在此拦截，不转发 DUT</text>
+  <text x="914" y="241" class="t small mono">echo seq / addr / size / len / is_write / wdata / wstrb / master_id / attr</text>
+
+  <!-- S2 driver -->
+  <rect x="900" y="272" width="720" height="104" rx="8" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="914" y="295" class="t boxtitle mono">axi_master_driver :: do_transfer(axi_item)</text>
+  <text x="914" y="315" class="t body">驱动 axi_if：AW/W/B（写）或 AR/R（读）</text>
+  <text x="914" y="333" class="t body">sideband：awprot/arprot、awmaster_id/armaster_id、awattr/arattr</text>
+  <text x="914" y="351" class="t small">支持 burst（INCR/FIXED/WRAP）/ narrow / 4KB 拆分 / ready-valid 背压等待</text>
+  <text x="914" y="367" class="t small mono">AxPROT = {instr=0, ~secure, ~user}；master_id/attr 来自 requester_id/MemTxAttrs</text>
+
+  <!-- S3 DUT wrapper -->
+  <rect x="900" y="394" width="720" height="112" rx="8" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="914" y="417" class="t boxtitle">DUT wrapper（dma_dut_wrapper / regbank_dut / 真实 DUT）</text>
+  <text x="914" y="437" class="t body">S_AXI → axi2tlul_bridge → OpenTitan DMA CSR（TL-UL，32-bit）</text>
+  <text x="914" y="455" class="t body">DMA 数据口 host_tl_h → tlul_mem_shared（TL-UL → DPI RAM accessor）</text>
+  <text x="914" y="473" class="t body">或 DUT M_AXI master → axi_slave_ddr（AXI burst / wstrb / ID 乱序）</text>
+  <text x="914" y="493" class="t small">DUT 执行完成后产生读数据 / 写响应（BRESP/RRESP）</text>
+
+  <!-- S4 rsp -->
+  <rect x="900" y="524" width="720" height="102" rx="8" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="914" y="547" class="t boxtitle mono">poll_loop → dpi_bridge_rsp_txn()   [DPI-C]</text>
+  <text x="914" y="567" class="t body">把 rdata / resp（带原 seq）压入 rsp_q</text>
+  <text x="914" y="585" class="t body mono">__atomic_add_fetch(&amp;rsp_wake) + FUTEX_WAKE(1)</text>
+  <text x="914" y="603" class="t body">唤醒 QEMU dispatcher → 按 seq 精确唤醒对应 waiter</text>
+  <text x="914" y="619" class="t small">SV 仍是单消费者、按顺序处理，每笔响应保持原 seq</text>
+
+  <!-- S5 side paths note -->
+  <rect x="900" y="644" width="720" height="88" rx="8" fill="#f1f8e9" stroke="#2e7d32" stroke-dasharray="5 3"/>
+  <text x="914" y="666" class="t boxtitle">副作用路径（详见下方卡片）</text>
+  <text x="914" y="685" class="t small">DMA 数据面：DUT DMA master → tlul_mem_shared / axi_slave_ddr → /dev/shm/uvm_ram</text>
+  <text x="914" y="701" class="t small">IRQ：DUT irq → dpi_bridge.sv::irq_loop → dpi_bridge_set_irq → signals.sv_to_qemu_level</text>
+  <text x="914" y="717" class="t small">Debug/Finish：guest 写 0x0e00F004 → dpi_bridge.sv 拦截 → VCORE_FINISH → drop objection</text>
+
+  <!-- ================= TOP ARROWS ================= -->
+  <!-- Q1 -> Q2 -->
+  <line x1="290" y1="208" x2="290" y2="227" stroke="#1565c0" stroke-width="2" marker-end="url(#arr_blue)"/>
+  <!-- Q2 -> Q3 -->
+  <line x1="290" y1="314" x2="290" y2="333" stroke="#1565c0" stroke-width="2" marker-end="url(#arr_blue)"/>
+  <!-- Q3 -> Q4 -->
+  <line x1="290" y1="472" x2="290" y2="493" stroke="#1565c0" stroke-width="2" marker-end="url(#arr_blue)"/>
+
+  <!-- Q3 -> M1 req_push -->
+  <line x1="544" y1="382" x2="611" y2="382" stroke="#1565c0" stroke-width="2" marker-end="url(#arr_blue)"/>
+  <text x="548" y="373" class="t arrow-label" fill="#1565c0">① req_push</text>
+
+  <!-- M1 -> S1 poll_txn -->
+  <line x1="836" y1="200" x2="897" y2="200" stroke="#1565c0" stroke-width="2" marker-end="url(#arr_blue)"/>
+  <text x="842" y="192" class="t arrow-label" fill="#1565c0">② poll_txn</text>
+
+  <!-- S4 -> M1 rsp_push : polyline -->
+  <polyline points="900,565 868,565 868,330 839,330" fill="none" stroke="#e65100" stroke-width="2" marker-end="url(#arr_orange)"/>
+  <text x="878" y="470" class="t arrow-label" fill="#e65100" transform="rotate(-90 878 470)">⑤ rsp_q + FUTEX_WAKE</text>
+
+  <!-- dispatcher wake -> Q4/Q5 -->
+  <polyline points="614,300 585,300 585,738 158,738 158,711" fill="none" stroke="#6a1b9a" stroke-width="2" marker-end="url(#arr_purple)"/>
+  <text x="196" y="731" class="t arrow-label" fill="#6a1b9a">⑥ dispatcher pop rsp → 按 seq 唤醒 waiter</text>
+  <!-- dispatcher box -> Q4? Q5 top to Q4 bottom -->
+  <line x1="158" y1="592" x2="158" y2="567" stroke="#6a1b9a" stroke-width="2" marker-end="url(#arr_purple)"/>
+  <text x="166" y="581" class="t tiny" fill="#6a1b9a">唤醒 waiter</text>
+
+  <!-- Q6 dashed arrow to Q3 via right margin -->
+  <polyline points="544,650 553,650 553,380 544,380" fill="none" stroke="#1565c0" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr_blue)"/>
+  <text x="556" y="640" class="t tiny" fill="#1565c0" transform="rotate(-90 556 640)">并发 caller 同样进入</text>
+
+  <!-- ================= BOTTOM CARDS ================= -->
+  <!-- Data plane card -->
+  <rect x="20" y="795" width="800" height="340" rx="12" fill="#f1f8e9" stroke="#2e7d32" stroke-width="2"/>
+  <text x="36" y="823" class="t panel-title" fill="#1b5e20">① DMA 数据面：共享 RAM 零拷贝</text>
+
+  <rect x="36" y="846" width="160" height="110" rx="8" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="46" y="868" class="t boxtitle">QEMU guest RAM</text>
+  <text x="46" y="887" class="t small mono">0x40000000..0x4fffffff</text>
+  <text x="46" y="904" class="t small mono">memory-backend-file</text>
+  <text x="46" y="921" class="t small mono">share=on</text>
+  <text x="46" y="942" class="t tiny" fill="#555555">guest 软件/DMA 看到</text>
+
+  <rect x="220" y="846" width="170" height="110" rx="8" fill="#fffde7" stroke="#b28704"/>
+  <text x="230" y="868" class="t boxtitle mono">/dev/shm/uvm_ram</text>
+  <text x="230" y="887" class="t small">同一文件 / 同一物理页</text>
+  <text x="230" y="904" class="t small">QEMU mmap ↔ SV mmap</text>
+  <text x="230" y="921" class="t small">256 MiB 共享 RAM</text>
+  <text x="230" y="942" class="t tiny" fill="#555555">DMA 数据面</text>
+
+  <rect x="414" y="846" width="170" height="110" rx="8" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="424" y="868" class="t boxtitle">SV DPI RAM accessor</text>
+  <text x="424" y="887" class="t small mono">dpi_bridge_ram_read32</text>
+  <text x="424" y="903" class="t small mono">dpi_bridge_ram_write32</text>
+  <text x="424" y="919" class="t small mono">ram_valid 范围检查</text>
+  <text x="424" y="942" class="t tiny" fill="#555555">直接读写映射内存</text>
+
+  <rect x="608" y="846" width="196" height="110" rx="8" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="618" y="868" class="t boxtitle">DUT DMA master</text>
+  <text x="618" y="887" class="t small mono">host_tl_h → tlul_mem_shared</text>
+  <text x="618" y="903" class="t small">或 M_AXI → axi_slave_ddr</text>
+  <text x="618" y="919" class="t small">（burst / wstrb / ID 乱序）</text>
+  <text x="618" y="942" class="t tiny" fill="#555555">offset = addr - ram_base</text>
+
+  <!-- double arrows data -->
+  <line x1="198" y1="901" x2="217" y2="901" stroke="#2e7d32" stroke-width="2" marker-start="url(#arr_green)" marker-end="url(#arr_green)"/>
+  <line x1="392" y1="901" x2="411" y2="901" stroke="#2e7d32" stroke-width="2" marker-start="url(#arr_green)" marker-end="url(#arr_green)"/>
+  <line x1="586" y1="901" x2="605" y2="901" stroke="#2e7d32" stroke-width="2" marker-start="url(#arr_green)" marker-end="url(#arr_green)"/>
+
+  <text x="36" y="990" class="t small">• 两块内存是同一物理文件：QEMU 用 memory-backend-file,share=on；SV 用 mmap(MAP_SHARED) 映射同一文件。</text>
+  <text x="36" y="1012" class="t small">• DMA 数据不经过控制面逐字节拷贝；DPI accessor 直接读写映射内存 → 零拷贝。</text>
+  <text x="36" y="1034" class="t small">• 越界访问由 ram_valid 检出，tlul_mem_shared 返回 d_error / axi_slave_ddr 返回 DECERR。</text>
+  <text x="36" y="1056" class="t small">• OpenTitan DMA 走 host_tl_h（TL-UL，32-bit，无 burst）；未来 M_AXI DUT 走 axi_slave_ddr（支持 burst）。</text>
+  <text x="36" y="1078" class="t small" fill="#6a1b9a">• 注意：QEMU TCG 不建模 CPU data cache；CPU/DMA 共享 RAM 在仿真中立即可见，真实非一致性 SoC 需 flush/invalidate。</text>
+  <text x="36" y="1104" class="t small">• QEMU guest 写共享 RAM → SV 立即可见；SV DMA 写共享 RAM → guest 读取立即可见（裸机当前假设）。</text>
+
+  <!-- IRQ card -->
+  <rect x="840" y="795" width="410" height="340" rx="12" fill="#fff3e0" stroke="#bf360c" stroke-width="2"/>
+  <text x="856" y="823" class="t panel-title" fill="#bf360c">② IRQ / 信号路径</text>
+
+  <rect x="856" y="840" width="378" height="38" rx="7" fill="#ffffff" stroke="#bf360c"/>
+  <text x="868" y="864" class="t body">DUT irq（intr_dma_done / chunk_done / error）</text>
+  <line x1="1045" y1="878" x2="1045" y2="889" stroke="#bf360c" stroke-width="2" marker-end="url(#arr_red)"/>
+
+  <rect x="856" y="892" width="378" height="50" rx="7" fill="#ffffff" stroke="#bf360c"/>
+  <text x="868" y="912" class="t body mono">dpi_bridge.sv :: irq_loop</text>
+  <text x="868" y="929" class="t small">→ dpi_bridge_set_irq(dev, level) 写共享信号位图</text>
+  <line x1="1045" y1="942" x2="1045" y2="951" stroke="#bf360c" stroke-width="2" marker-end="url(#arr_red)"/>
+
+  <rect x="856" y="954" width="378" height="42" rx="7" fill="#fffde7" stroke="#b28704"/>
+  <text x="868" y="973" class="t small mono">signals: sv_to_qemu_level[63:0]</text>
+  <text x="868" y="988" class="t small mono">+ events[64]（上升沿计数，短脉冲不丢）</text>
+  <line x1="1045" y1="996" x2="1045" y2="1007" stroke="#bf360c" stroke-width="2" marker-end="url(#arr_red)"/>
+
+  <rect x="856" y="1010" width="378" height="54" rx="7" fill="#ffffff" stroke="#bf360c"/>
+  <text x="868" y="1030" class="t small">QEMU：每笔 xfer 返回后 + 10µs timer 采样</text>
+  <text x="868" y="1046" class="t small mono">axi_proxy_update_irq() → atomic irq_level</text>
+  <text x="868" y="1060" class="t small mono">→ qemu_bh_schedule(irq_bh)</text>
+  <line x1="1045" y1="1064" x2="1045" y2="1073" stroke="#bf360c" stroke-width="2" marker-end="url(#arr_red)"/>
+
+  <rect x="856" y="1076" width="378" height="46" rx="7" fill="#ffffff" stroke="#bf360c"/>
+  <text x="868" y="1096" class="t small">irq_bh（BQL 上下文）→ qemu_set_irq → GICv3 SPI 48</text>
+  <text x="868" y="1112" class="t small mono">INTID 80 → guest EL1 IRQ handler</text>
+
+  <!-- Debug card -->
+  <rect x="1260" y="795" width="380" height="340" rx="12" fill="#f3e5f5" stroke="#6a1b9a" stroke-width="2"/>
+  <text x="1276" y="823" class="t panel-title" fill="#4a148c">③ Debug / Finish 页</text>
+
+  <rect x="1276" y="842" width="348" height="40" rx="7" fill="#ffffff" stroke="#6a1b9a"/>
+  <text x="1288" y="867" class="t body mono">guest 写 0x0e00_0000 + 0xF004</text>
+  <line x1="1450" y1="882" x2="1450" y2="895" stroke="#6a1b9a" stroke-width="2" marker-end="url(#arr_purple)"/>
+
+  <rect x="1276" y="898" width="348" height="58" rx="7" fill="#ffffff" stroke="#6a1b9a"/>
+  <text x="1288" y="920" class="t body mono">dpi_bridge.sv 拦截 debug page</text>
+  <text x="1288" y="937" class="t small">不转发 DUT，直接回 rsp（不依赖 UVM 结束条件）</text>
+  <text x="1288" y="950" class="t tiny" fill="#555555">+0x00 RO 'VCOR' / +0x08 $time / +0x10 putchar</text>
+  <line x1="1450" y1="956" x2="1450" y2="967" stroke="#6a1b9a" stroke-width="2" marker-end="url(#arr_purple)"/>
+
+  <rect x="1276" y="970" width="348" height="54" rx="7" fill="#ffffff" stroke="#6a1b9a"/>
+  <text x="1288" y="990" class="t body">触发 VCORE_FINISH / finish_ev</text>
+  <text x="1288" y="1007" class="t small">UVM test drop objection → simv 自然退出</text>
+  <line x1="1450" y1="1024" x2="1450" y2="1035" stroke="#6a1b9a" stroke-width="2" marker-end="url(#arr_purple)"/>
+
+  <rect x="1276" y="1038" width="348" height="44" rx="7" fill="#ffffff" stroke="#6a1b9a"/>
+  <text x="1288" y="1058" class="t body">simv 干净结束（随后脚本结束 QEMU）</text>
+  <text x="1288" y="1073" class="t tiny" fill="#555555">替代 sleep/kill；测试边界由 guest 主动触发</text>
+
+  <text x="1276" y="1110" class="t small" fill="#555555">Debug 页默认偏移 0xF000（vcore_config.debug_base 可配）</text>
+
+  <!-- Footer legend -->
+  <line x1="20" y1="1152" x2="60" y2="1152" stroke="#1565c0" stroke-width="2" marker-end="url(#arr_blue)"/>
+  <text x="68" y="1156" class="t small">QEMU 控制请求</text>
+  <line x1="190" y1="1152" x2="230" y2="1152" stroke="#e65100" stroke-width="2" marker-end="url(#arr_orange)"/>
+  <text x="238" y="1156" class="t small">SV 响应/FUTEX_WAKE</text>
+  <line x1="400" y1="1152" x2="440" y2="1152" stroke="#6a1b9a" stroke-width="2" marker-end="url(#arr_purple)"/>
+  <text x="448" y="1156" class="t small">dispatcher 唤醒 / Debug finish</text>
+  <line x1="680" y1="1152" x2="720" y2="1152" stroke="#2e7d32" stroke-width="2" marker-end="url(#arr_green)"/>
+  <text x="728" y="1156" class="t small">共享 RAM 数据面 / AXI sideband</text>
+  <line x1="960" y1="1152" x2="1000" y2="1152" stroke="#bf360c" stroke-width="2" marker-end="url(#arr_red)"/>
+  <text x="1008" y="1156" class="t small">IRQ / 信号反馈路径</text>
+  <text x="1220" y="1156" class="t small" fill="#777777">说明：编号 ①~⑥ 是控制面一次 MMIO 的端到端步骤；数据面/IRQ/Debug 为并发副作用路径。</text>
+</svg>

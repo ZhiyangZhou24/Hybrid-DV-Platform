@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="990" viewBox="0 0 1520 990">
+  <defs>
+    <marker id="fb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1565c0"/>
+    </marker>
+    <marker id="fg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2e7d32"/>
+    </marker>
+    <marker id="fp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6a1b9a"/>
+    </marker>
+    <marker id="fgy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#888888"/>
+    </marker>
+    <style>
+      .t    { font-family: "DejaVu Sans", Arial, Helvetica, sans-serif; }
+      .mono { font-family: "DejaVu Sans Mono", Consolas, monospace; }
+      .bt   { font-weight: bold; }
+    </style>
+  </defs>
+
+  <rect width="1520" height="990" fill="#ffffff"/>
+  <text x="760" y="32" text-anchor="middle" class="t" font-size="23" font-weight="bold" fill="#1a237e">QEMU + UVM Co-Simulation — Three Data Paths</text>
+  <text x="760" y="54" text-anchor="middle" class="t" font-size="12.5" fill="#555555">① register access (control plane)  ② DMA data path (shared RAM)  ③ interrupt path (GICv3)</text>
+
+  <!-- ================= PANEL 1: REGISTER ACCESS ================= -->
+  <rect x="20" y="70" width="1480" height="350" rx="12" fill="#eef5ff" stroke="#1565c0" stroke-width="1.8"/>
+  <text x="36" y="94" class="t bt" font-size="15" fill="#0d47a1">① Register access — control plane (verified: make smoke / make guest-smoke)</text>
+
+  <rect x="40" y="115" width="170" height="68" rx="8" fill="#ffffff" stroke="#1565c0"/>
+  <text x="52" y="138" class="t bt" font-size="12" fill="#222222">guest / vCPU TCG</text>
+  <text x="52" y="157" class="t" font-size="11" fill="#444444">MMIO ld / st (4B/8B)</text>
+  <text x="52" y="173" class="t" font-size="11" fill="#444444">→ address_space_rw()</text>
+
+  <rect x="240" y="115" width="190" height="68" rx="8" fill="#ffffff" stroke="#1565c0"/>
+  <text x="252" y="136" class="t bt" font-size="12" fill="#222222">axi-proxy (QEMU)</text>
+  <text x="252" y="153" class="t" font-size="10.5" fill="#444444">slot: addr/size/wdata</text>
+  <text x="252" y="168" class="t" font-size="10.5" fill="#444444">req_seq++ → futex_wait</text>
+
+  <rect x="460" y="115" width="190" height="68" rx="8" fill="#eefaf1" stroke="#2e7d32"/>
+  <text x="472" y="136" class="t bt" font-size="12" fill="#1b5e20">/dev/shm/uvm_bridge</text>
+  <text x="472" y="153" class="t" font-size="10.5" fill="#444444">BridgeDev slot</text>
+  <text x="472" y="168" class="t" font-size="10.5" fill="#444444">req_seq / rsp_seq / rdata</text>
+
+  <rect x="680" y="115" width="180" height="68" rx="8" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="692" y="136" class="t bt" font-size="12" fill="#4a148c">dpi_bridge.sv</text>
+  <text x="692" y="153" class="t" font-size="10.5" fill="#444444">@(posedge aclk)</text>
+  <text x="692" y="168" class="t" font-size="10.5" fill="#444444">dpi_bridge_poll()</text>
+
+  <rect x="890" y="115" width="180" height="68" rx="8" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="902" y="136" class="t bt" font-size="12" fill="#4a148c">axi_master_driver</text>
+  <text x="902" y="153" class="t" font-size="10.5" fill="#444444">S_AXI handshake</text>
+  <text x="902" y="168" class="t" font-size="10.5" fill="#444444">AW/W/B, AR/R</text>
+
+  <rect x="1100" y="115" width="230" height="68" rx="8" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="1112" y="136" class="t bt" font-size="12" fill="#4a148c">DUT (S_AXI slave)</text>
+  <text x="1112" y="153" class="t" font-size="10.5" fill="#444444">regbank_dut [DONE]</text>
+  <text x="1112" y="168" class="t" font-size="10.5" fill="#444444">USB3 ctrl [M5]</text>
+
+  <!-- forward arrows -->
+  <line x1="210" y1="150" x2="238" y2="150" stroke="#1565c0" stroke-width="1.8" marker-end="url(#fb)"/>
+  <text x="212" y="142" class="t" font-size="9.5" fill="#1565c0">MMIO</text>
+  <line x1="430" y1="150" x2="458" y2="150" stroke="#1565c0" stroke-width="1.8" marker-end="url(#fb)"/>
+  <text x="432" y="142" class="t" font-size="9.5" fill="#1565c0">req</text>
+  <line x1="650" y1="150" x2="678" y2="150" stroke="#1565c0" stroke-width="1.8" marker-end="url(#fb)"/>
+  <text x="652" y="142" class="t" font-size="9.5" fill="#1565c0">poll</text>
+  <line x1="860" y1="150" x2="888" y2="150" stroke="#6a3d9a" stroke-width="1.8" marker-end="url(#fp)"/>
+  <text x="858" y="142" class="t" font-size="9.5" fill="#6a1b9a">item</text>
+  <line x1="1070" y1="150" x2="1098" y2="150" stroke="#6a3d9a" stroke-width="1.8" marker-end="url(#fp)"/>
+  <text x="1066" y="142" class="t" font-size="9.5" fill="#6a1b9a">AW/W/AR</text>
+
+  <!-- return row -->
+  <rect x="1100" y="255" width="230" height="68" rx="8" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="1112" y="276" class="t bt" font-size="12" fill="#4a148c">DUT response</text>
+  <text x="1112" y="293" class="t" font-size="10.5" fill="#444444">rdata / bresp / rresp</text>
+  <text x="1112" y="308" class="t" font-size="10.5" fill="#444444">(OKAY / SLVERR / DECERR)</text>
+
+  <rect x="680" y="255" width="280" height="68" rx="8" fill="#ffffff" stroke="#6a3d9a"/>
+  <text x="692" y="276" class="t bt" font-size="12" fill="#4a148c">dpi_bridge_rsp()</text>
+  <text x="692" y="293" class="t" font-size="10.5" fill="#444444">rdata/resp → slot</text>
+  <text x="692" y="308" class="t" font-size="10.5" fill="#444444">rsp_seq = seq; futex_wake()</text>
+
+  <rect x="240" y="255" width="280" height="68" rx="8" fill="#ffffff" stroke="#1565c0"/>
+  <text x="252" y="276" class="t bt" font-size="12" fill="#222222">vCPU unblocks</text>
+  <text x="252" y="293" class="t" font-size="10.5" fill="#444444">returns rdata to guest</text>
+  <text x="252" y="308" class="t" font-size="10.5" fill="#444444">resp != OKAY → MEMTX_ERROR</text>
+
+  <!-- downward + return arrows -->
+  <line x1="1215" y1="183" x2="1215" y2="253" stroke="#6a3d9a" stroke-width="1.8" marker-end="url(#fp)"/>
+  <line x1="1100" y1="289" x2="962" y2="289" stroke="#6a3d9a" stroke-width="1.8" marker-end="url(#fp)"/>
+  <text x="1000" y="282" class="t" font-size="9.5" fill="#6a1b9a">response</text>
+  <line x1="680" y1="289" x2="522" y2="289" stroke="#1565c0" stroke-width="1.8" marker-end="url(#fb)"/>
+  <text x="540" y="282" class="t" font-size="9.5" fill="#1565c0">futex wake (rsp_seq)</text>
+  <polyline points="240,289 125,289 125,185" fill="none" stroke="#1565c0" stroke-width="1.8" marker-end="url(#fb)"/>
+  <text x="132" y="235" class="t" font-size="9.5" fill="#1565c0">guest resumes</text>
+
+  <text x="40" y="400" class="t" font-size="10.5" fill="#555555">Note: all DPI calls are SV → C (import "DPI-C"); the vCPU blocks in C code on the futex — no C → SV callback is used.</text>
+
+  <!-- ================= PANEL 2: DMA DATA PATH ================= -->
+  <rect x="20" y="435" width="1480" height="290" rx="12" fill="#eefaf1" stroke="#2e7d32" stroke-width="1.8"/>
+  <text x="36" y="459" class="t bt" font-size="15" fill="#1b5e20">② DMA data path — shared RAM, zero copy (verified: make ddr-unit / make ddr-share; DUT M_AXI wiring = M5)</text>
+
+  <rect x="60" y="490" width="210" height="66" rx="8" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="72" y="512" class="t bt" font-size="12" fill="#222222">guest CPU</text>
+  <text x="72" y="529" class="t" font-size="10.5" fill="#444444">writes descriptors / data</text>
+  <text x="72" y="544" class="t" font-size="10.5" fill="#444444">into guest RAM (mmap)</text>
+
+  <rect x="350" y="490" width="250" height="66" rx="8" fill="#ffffff" stroke="#2e7d32" stroke-width="1.8"/>
+  <text x="362" y="512" class="t bt" font-size="12" fill="#1b5e20">/dev/shm/uvm_ram</text>
+  <text x="362" y="529" class="t" font-size="10.5" fill="#444444">guest RAM image (shared pages)</text>
+  <text x="362" y="544" class="t" font-size="10.5" fill="#444444">CPU &amp; DUT DMA see same bytes</text>
+
+  <rect x="350" y="610" width="250" height="66" rx="8" fill="#ffffff" stroke="#2e7d32"/>
+  <text x="362" y="632" class="t bt" font-size="12" fill="#222222">QEMU guest RAM</text>
+  <text x="362" y="649" class="t" font-size="10.5" fill="#444444">memory-backend-file,</text>
+  <text x="362" y="664" class="t" font-size="10.5" fill="#444444">mem-path=/dev/shm/uvm_ram, share=on</text>
+
+  <rect x="680" y="490" width="270" height="66" rx="8" fill="#ffffff" stroke="#2e7d32" stroke-width="1.8"/>
+  <text x="692" y="512" class="t bt" font-size="12" fill="#1b5e20">axi_slave_ddr.sv</text>
+  <text x="692" y="529" class="t" font-size="10.5" fill="#444444">AXI4 slave / DDR responder</text>
+  <text x="692" y="544" class="t" font-size="10.5" fill="#444444">INCR/FIXED/WRAP · wstrb · OOO by ID</text>
+
+  <rect x="1020" y="490" width="280" height="66" rx="8" fill="#ffffff" stroke="#888888" stroke-dasharray="6,4"/>
+  <text x="1032" y="512" class="t bt" font-size="12" fill="#555555">DUT M_AXI (master) — M5</text>
+  <text x="1032" y="529" class="t" font-size="10.5" fill="#666666">USB3 controller DMA engine</text>
+  <text x="1032" y="544" class="t" font-size="10.5" fill="#666666">(future: real DUT replaces regbank)</text>
+
+  <line x1="270" y1="523" x2="348" y2="523" stroke="#2e7d32" stroke-width="1.8" marker-end="url(#fg)"/>
+  <text x="280" y="514" class="t" font-size="9.5" fill="#2e7d32">write</text>
+  <line x1="600" y1="523" x2="678" y2="523" stroke="#2e7d32" stroke-width="1.8"
+        marker-start="url(#fg)" marker-end="url(#fg)"/>
+  <text x="606" y="514" class="t" font-size="9.5" fill="#2e7d32">DPI ram accessors</text>
+  <text x="612" y="556" class="t" font-size="9.5" fill="#2e7d32">valid/read64/write64</text>
+  <line x1="475" y1="556" x2="475" y2="608" stroke="#2e7d32" stroke-width="1.8"
+        marker-start="url(#fg)" marker-end="url(#fg)"/>
+  <text x="483" y="586" class="t" font-size="9.5" fill="#2e7d32">same file (share=on)</text>
+
+  <line x1="1020" y1="523" x2="952" y2="523" stroke="#888888" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#fgy)"/>
+  <text x="900" y="514" class="t" font-size="9.5" fill="#777777">M_AXI (M5)</text>
+
+  <text x="60" y="700" class="t" font-size="10.5" fill="#555555">No transaction crosses the DPI control slots for DMA; the responder reads/writes the shared RAM directly through DPI RAM accessors.</text>
+
+  <!-- ================= PANEL 3: INTERRUPT PATH ================= -->
+  <rect x="20" y="740" width="1480" height="230" rx="12" fill="#faf3ff" stroke="#6a1b9a" stroke-width="1.8"/>
+  <text x="36" y="764" class="t bt" font-size="15" fill="#4a148c">③ Interrupt path — GICv3 SPI 48 / INTID 80 (verified: make irq-smoke)</text>
+
+  <rect x="40" y="785" width="210" height="66" rx="8" fill="#ffffff" stroke="#6a1b9a"/>
+  <text x="52" y="807" class="t bt" font-size="12" fill="#222222">DUT irq output</text>
+  <text x="52" y="824" class="t" font-size="10.5" fill="#444444">0x40 = 1 (immediate)</text>
+  <text x="52" y="839" class="t" font-size="10.5" fill="#444444">0x48 = N (delayed, WFI wake)</text>
+
+  <rect x="300" y="785" width="210" height="66" rx="8" fill="#ffffff" stroke="#6a1b9a"/>
+  <text x="312" y="807" class="t bt" font-size="12" fill="#222222">dpi_bridge.sv</text>
+  <text x="312" y="824" class="t" font-size="10.5" fill="#444444">irq_loop @(posedge aclk)</text>
+  <text x="312" y="839" class="t" font-size="10.5" fill="#444444">detects level change</text>
+
+  <rect x="560" y="785" width="210" height="66" rx="8" fill="#eefaf1" stroke="#2e7d32"/>
+  <text x="572" y="807" class="t bt" font-size="12" fill="#1b5e20">dpi_bridge_set_irq()</text>
+  <text x="572" y="824" class="t" font-size="10.5" fill="#444444">writes BridgeDev.irq_level</text>
+  <text x="572" y="839" class="t" font-size="10.5" fill="#444444">in /dev/shm/uvm_bridge</text>
+
+  <rect x="820" y="785" width="250" height="66" rx="8" fill="#ffffff" stroke="#6a1b9a"/>
+  <text x="832" y="807" class="t bt" font-size="12" fill="#222222">QEMU axi-proxy</text>
+  <text x="832" y="824" class="t" font-size="10.5" fill="#444444">after-xfer sample + 10 µs timer</text>
+  <text x="832" y="839" class="t" font-size="10.5" fill="#444444">qemu_set_irq(irq, level)</text>
+
+  <rect x="1120" y="785" width="300" height="66" rx="8" fill="#ffffff" stroke="#6a1b9a"/>
+  <text x="1132" y="807" class="t bt" font-size="12" fill="#222222">GICv3 SPI 48 → INTID 80</text>
+  <text x="1132" y="824" class="t" font-size="10.5" fill="#444444">EL1 IRQ vector → handler</text>
+  <text x="1132" y="839" class="t" font-size="10.5" fill="#444444">IAR1=80, write 0x40=0, EOIR1</text>
+
+  <line x1="250" y1="818" x2="298" y2="818" stroke="#6a1b9a" stroke-width="1.8" marker-end="url(#fp)"/>
+  <text x="252" y="809" class="t" font-size="9.5" fill="#6a1b9a">irq</text>
+  <line x1="510" y1="818" x2="558" y2="818" stroke="#6a1b9a" stroke-width="1.8" marker-end="url(#fp)"/>
+  <text x="512" y="809" class="t" font-size="9.5" fill="#6a1b9a">set_irq()</text>
+  <line x1="770" y1="818" x2="818" y2="818" stroke="#1565c0" stroke-width="1.8" marker-end="url(#fb)"/>
+  <text x="774" y="809" class="t" font-size="9.5" fill="#1565c0">irq_level</text>
+  <line x1="1070" y1="818" x2="1118" y2="818" stroke="#6a1b9a" stroke-width="1.8" marker-end="url(#fp)"/>
+  <text x="1072" y="809" class="t" font-size="9.5" fill="#6a1b9a">qemu_set_irq</text>
+
+  <text x="40" y="900" class="t" font-size="10.5" fill="#555555">Phase 1 (irq during MMIO write): vCPU returns from the DUT write with the interrupt already pending.</text>
+  <text x="40" y="918" class="t" font-size="10.5" fill="#555555">Phase 2 (async irq): guest masks IRQ, arms DUT 0x48, executes WFI; QEMU's 10 µs timer samples irq_level and wakes the CPU.</text>
+  <text x="40" y="946" class="t" font-size="10.5" fill="#555555">Handler clears the source by writing DUT 0x40 = 0 → dpi_bridge_set_irq(0) → QEMU samples 0 → GIC line deasserts → EOIR1.</text>
+</svg>
