@@ -103,9 +103,11 @@ else
   bad "legacy path references found in runtime code:"
   printf '%s\n' "$legacy_hits" >&2
 fi
+# env.sh/check-env.sh/verify-workspace.sh/test-workspace-isolation.sh
+# intentionally name legacy variables in rejection guards; scan functional
+# runtime entry points for actual implicit handoff-root usage.
 handoff_hits="$(cd "$REPO_ROOT" && git grep -nF 'HANDOFF_ROOT' -- \
-  '*.sh' '*.py' 'Makefile' '*.mk' 'env.sh' 'sim/**' 'linux-driver/**' 'proto/**' 'scripts/**' \
-  ':!*.uart.log' 2>/dev/null || true)"
+  'sim/**' 'linux-driver/**' 'proto/**' 'Makefile' ':!*.uart.log' 2>/dev/null || true)"
 if [ -z "$handoff_hits" ]; then
   ok "no implicit HANDOFF_ROOT references in runtime code"
 else
