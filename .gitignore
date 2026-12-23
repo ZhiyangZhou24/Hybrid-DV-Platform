@@ -27,3 +27,17 @@ ucli.key
 /sim/tests/test_bridge_restart
 *.pem
 *.key
+/workspace-local.conf
+/sim/tests/results/
+/.pi/
+/.cache/
+*.swp
+*.swo
+/sim/tests/test_reverse_transport
+/sim/tests/test_abi_negative
+/sim/tests/test_abi_order
+/sim/tests/test_axi_proxy_mt
+/sim/tests/signal_mock
+/sim/tests/smp_responder
+/sim/perf/bridge_mock
+/sim/perf_bridge_simv
