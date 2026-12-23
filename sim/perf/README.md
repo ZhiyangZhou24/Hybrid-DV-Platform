@@ -27,8 +27,8 @@ DDR-SHARE-01, DMA-SMOKE-01; JSON + failure logs under `tests/results/`).
 
 Examples:
 ```bash
-source ~/eda/env.sh
-cd ~/uvm-qemu-cosim-full/sim
+source "$HDVP_REPO_ROOT/env.sh"
+cd "$SIM_DIR"
 make perf-run                         # build + run all with defaults
 python3 perf/run_perf.py --case perf_mmio --runs 10 --mmio-iters 10000 \
     --json perf/results/mmio-$(date +%Y%m%d-%H%M%S).json

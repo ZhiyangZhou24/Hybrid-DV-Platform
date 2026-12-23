@@ -2,7 +2,7 @@
 
 日期：2026-12-17
 对象：`https://xilinx-wiki.atlassian.net/wiki/spaces/A/pages/862421112/Co-simulation`
-及本地仓库 `/home/joey/workspace/uvm/systemctlm-cosim-demo`（含
+及本地仓库 `<legacy-workspace>/systemctlm-cosim-demo`（含
 `libsystemctlm-soc` submodule）。目标：review 其实现，提炼可借鉴点，并作为第三条路线
 纳入我们 vcore 产品的评估列表。
 

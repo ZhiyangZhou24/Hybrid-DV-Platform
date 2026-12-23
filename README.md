@@ -1,44 +1,59 @@
-# hybrid_dv_platform
+# Hybrid-DV-Platform
 
-使用 QEMU 的 AArch64 虚拟平台驱动 SystemVerilog DUT。共享内存桥连接 QEMU 与 DPI，支持寄存器访问、中断和 DMA 数据传输。参考设计包括寄存器组和 OpenTitan DMA + SRAM。
+使用 QEMU 的 AArch64 虚拟平台驱动 SystemVerilog DUT 的软硬协同验证平台。共享内存桥把 QEMU 的 MMIO 访问、DMA 数据面、中断和信号转发到 SystemVerilog DPI 测试台；参考 DUT 包括寄存器组和 OpenTitan DMA + SRAM，Linux 侧提供 dmaengine provider、dmatest 与 KDMA-14/15 验收矩阵。
 
-[系统导览](docs/overview-guide.md) · [DMA + SRAM](docs/dma-sram.md) · [Linux 驱动](linux-driver/README.md) · [ABI v3](docs/abi-v3.md)
+## 快速开始
 
-## 本机检查
+在干净 shell 中从任意目录加载仓库环境（不要 source 旧 UVM 工作空间的 `env.sh`）：
 
-在 Linux 干净终端中从仓库根目录执行。需要 Bash、GNU Make、C 编译器和 Python 3。请不要加载旧工作空间的 env.sh。
-
-```sh
+```bash
+source /path/to/hybrid_dv_platform/env.sh
+scripts/check-env.sh
 make check
 ```
 
-该目标在临时路径运行 C 桥接自测，随后执行 Linux UART 日志验证器的 88 个用例。无需 VCS、QEMU 或子模块。VCS 环境可以另行执行 make -C sim dpi-proto-check。
+`make check` 在临时路径运行 C 桥接自测并执行 Linux UART 日志验证器的 88 个用例；不需要 VCS、QEMU 或已初始化的子模块。
 
-## 第三方源码与仿真
+## 第三方源码与构建
 
-```sh
-make deps
-make prepare-qemu
-make qemu
-make dma
+```bash
+make deps               # 初始化 qemu / opentitan submodules（固定 commit）
+make prepare-qemu       # build/qemu 可再生产 worktree + patches/qemu.patch + shared symlink
+make qemu               # configure + ninja 构建 QEMU aarch64-softmmu
+make dma                # QEMU + Verilator DMA + SRAM 联合仿真
 ```
 
-- make deps 初始化两个顶层 Git 子模块。third_party/qemu 固定 QEMU v10.2.4，third_party/opentitan 固定 OpenTitan 完整仓库。实际 RTL 清单在 proto/opentitan_dma/rtl_files.txt。
-- make prepare-qemu 在 build/qemu 创建依赖本地子模块的可再生工作副本，应用 patches/qemu.patch，并连接 shared/ 中的 ABI 及客户端。不要把唯一改动留在 build/ 下。变更代理后请同步更新补丁，含新增文件。
-- make qemu 需要 QEMU 的构建依赖、Python 和 Ninja，首次配置可能需要下载额外依赖。make dma 需要 Verilator、Clang/LLD 和 AArch64 guest 构建工具。集成仿真使用共享内存，请避免多个实例同时使用默认路径。
-- Linux 源码、内核镜像、initramfs、交叉编译工具链和 VCS 需另行提供。运行严格日志检查需要包含 snapshot 与 uart_drain 标记的 initramfs。
+- `third_party/qemu` 固定 QEMU v10.2.4（`3e0bcba1ca7d6607ca49a988d165f052a3a53323`），`third_party/opentitan` 固定 OpenTitan（`7433c2bb5a488beddffcacf15f821bd194cc60f0`）。第三方子模块保持干净；定制只存在于 `patches/qemu.patch` 和 `shared/`。
+- `patches/qemu.patch` 包含 `axi-proxy`、`bridge_client`、ABI header 与 `virt` 机器接线；`prepare-qemu.sh` 通过 symlink 把 QEMU 源码中的 bridge 文件解析到本仓库 `shared/`，确保 ABI 单一权威。
+- 外部依赖、工具链、Linux 构建树、initramfs 与回归证据位于仓库父级工作空间（`HDVP_WORKSPACE_ROOT`）的 `deps/`、`build/`、`evidence/`，不提交 Git。布局和约束见 [工作空间与开发指南](docs/hdvp-workspace-guide.md)。
+- `make dma` 需要 Verilator 5.x、Clang/LLD 和 AArch64 guest 构建工具；集成仿真使用 `/dev/shm`，每个脚本使用唯一路径并自终止。Linux 默认回归需要 `build/linux-release`、`build/initramfs` 与 `build/toolchain-aarch64`。
+- VCS 环境可执行 `make -C sim dpi-proto-check`、`python3 sim/tests/run_tests.py` 等；无 VCS/UVM 的机器只运行 Verilator/C/Linux 流程，并如实记录 BLOCKED/UNVERIFIED。
 
 ## 目录与维护
 
 | 路径 | 用途 |
 | --- | --- |
-| sim/ | SV/UVM、DPI、guest、回归测试和性能基线 |
-| shared/ | QEMU 和仿真侧共用的桥接接口 |
-| linux-driver/ | DMA 驱动、init 程序、测试模块和日志样本 |
-| proto/ | OpenTitan DMA 原型和 RTL 文件清单 |
-| scripts/、patches/ | QEMU 工作副本准备及本项目的定制差异 |
-| docs/ | 设计文档和历史开发记录 |
+| `env.sh` | 任意 cwd 可 source 的环境入口；防止与旧 UVM 工作空间环境串用 |
+| `scripts/` | `prepare-qemu.sh`、`check-env.sh`、`verify-workspace.sh`、`pi-switch.sh`、`pi-rollback.sh` |
+| `sim/` | SV/UVM、DPI、guest、回归测试与性能基线 |
+| `shared/` | QEMU 和仿真侧共用的 ABI v3 与 BridgeClient 唯一权威 |
+| `linux-driver/` | dmaengine provider、init、测试模块、日志 validator 与 KDMA-14/15 验收脚本 |
+| `proto/` | OpenTitan DMA 原型和 RTL 文件清单 |
+| `patches/` | QEMU 完整定制补丁 |
+| `docs/` | 平台设计、ABI、DMA/Linux 验收与历史开发记录 |
+| `workspace-local.conf.example` | 本机配置模板（复制到工作空间根目录 `workspace-local.conf`，不提交） |
 
-历史文档中的旧交接路径、验收证据和 session 引用仅供追溯。当前构建入口以根目录 Makefile 为准。运行产物、个人会话、工具链和封存证据不随仓库分发。
+## 验证与证据
 
-第三方代码各自遵循上游许可证。主项目尚未指定发布许可证。公开发布前请确认代码、补丁、历史文档和测试样本的分发权限。
+```bash
+scripts/verify-workspace.sh              # 工作空间、ABI、QEMU patch/submodule、PI 与旧证据只读检查
+scripts/verify-workspace.sh --full       # 另跑 L0/validator/DMA-QEMU/Linux-default（唯一证据目录）
+```
+
+新证据只写入 `$HDVP_WORKSPACE_ROOT/evidence/regression/<唯一目录>`，不覆盖既有证据；旧 UVM 工作空间、历史 final4/5/6 证据和封存 Manifest 只作参考基线，**仅按使用约定只读，不修改其文件系统权限**（不是强制只读隔离，禁止写入）。当前迁移分支为 `migration/hdvp-workspace-bringup`，开发约定、PI 切换/回滚和环境隔离规则见 [docs/hdvp-workspace-guide.md](docs/hdvp-workspace-guide.md)。
+
+## 文档索引
+
+[系统导览](docs/overview-guide.md) · [ABI v3](docs/abi-v3.md) · [DMA + SRAM](docs/dma-sram.md) · [地址路由](docs/dma-routing.md) · [Linux 驱动](linux-driver/README.md) · [P0-G Linux 验收](docs/p0g-linux-driver.md) · [KDMA-14/15 报告](docs/kdma14-15-report.md) · [TODO](docs/TODO.md)
+
+第三方代码各自遵循上游许可证。主项目尚未指定发布许可证；公开发布前请确认代码、补丁、历史文档和测试样本的分发权限。

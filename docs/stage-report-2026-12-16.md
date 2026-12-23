@@ -390,7 +390,7 @@ WR addr=0x00000048 size=4 wdata=0x7a120    → (无后续 MMIO；约 2s 仿真�
 
 ## 7. 文件与路径索引
 
-### 平台代码（`uvm-qemu-cosim-full/`）
+### 平台代码（``）
 
 ```
 qemu/
@@ -446,4 +446,4 @@ docs/
 
 ---
 
-*报告生成：2026-12-16 · 基于工作区 `/home/joey/workspace/uvm/uvm-qemu-cosim-full`*
+*报告生成：2026-12-16 · 基于工作区 `<legacy-workspace>/uvm-qemu-cosim-full`*

@@ -5,7 +5,7 @@
 目标机（`uvm-qemu-cosim-handoff-2026-12-20`，2026-12-21）已完成 **P0-G 原型闭环**：
 
 - **G1 完成**：本地解压 `gcc-11-aarch64-linux-gnu` + binutils 2.38 交叉工具链，
-  构建 `$UVM_ROOT/sw/linux`（7.4.0-rc7，commit
+  构建 `$LINUX_SRC`（7.4.0-rc7，commit
   `d74658b96e25068f71203c4be3d2c2c827f8b10c`）的 arm64 `Image`；
   静态编译最小 initramfs `/init`，不加载 DMA 驱动时可正常启动到用户态并 poweroff。
 - **G2 完成**：由 QEMU `dumpdtb` 导出 `virt` 基础 DTB，追加
@@ -59,21 +59,21 @@ apt-get download \
   binutils-aarch64-linux-gnu gcc-11-aarch64-linux-gnu cpp-11-aarch64-linux-gnu \
   gcc-11-aarch64-linux-gnu-base libgcc-11-dev-arm64-cross libc6-dev-arm64-cross \
   linux-libc-dev-arm64-cross libc6-arm64-cross libgcc-s1-arm64-cross
-# 解包到 $HANDOFF_ROOT/.build/toolchain-aarch64，并建 symlink
+# 解包到 $TOOLCHAIN_ROOT，并建 symlink
 #   aarch64-linux-gnu-gcc -> aarch64-linux-gnu-gcc-11
 # 关键环境变量：
-export PATH="$HANDOFF_ROOT/.build/toolchain-aarch64/usr/bin:$PATH"
-export LD_LIBRARY_PATH="$HANDOFF_ROOT/.build/toolchain-aarch64/usr/lib/x86_64-linux-gnu"
+export PATH="$TOOLCHAIN_ROOT/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$TOOLCHAIN_ROOT/usr/lib/x86_64-linux-gnu"
 ```
 
 内核：`defconfig`（默认开启 GICv3、PL011、initramfs、`CONFIG_MODULES=y`、
 `CONFIG_CMA=y` 等；无 `CONFIG_MODVERSIONS`）。命令：
 
 ```bash
-make -C $UVM_ROOT/sw/linux O="$HANDOFF_ROOT/.build/linux-build" \
+make -C $LINUX_SRC O="$LINUX_BUILD" \
   ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=/usr/bin/gcc HOSTLD=/usr/bin/ld \
   defconfig
-make -C $UVM_ROOT/sw/linux O="$HANDOFF_ROOT/.build/linux-build" \
+make -C $LINUX_SRC O="$LINUX_BUILD" \
   ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=/usr/bin/gcc HOSTLD=/usr/bin/ld \
   -j20 Image
 ```
@@ -104,7 +104,7 @@ vcore_dma@0e000000 {
 
 ## 5. 驱动与 initramfs
 
-源码位于 `uvm-qemu-cosim-full/linux-driver/`：
+源码位于 `linux-driver/`：
 
 | 文件 | 说明 |
 |---|---|
@@ -119,14 +119,14 @@ vcore_dma@0e000000 {
 `Module.symvers` 即可）：
 
 ```bash
-make -C $UVM_ROOT/sw/linux O="$HANDOFF_ROOT/.build/linux-build" \
+make -C $LINUX_SRC O="$LINUX_BUILD" \
   ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=/usr/bin/gcc HOSTLD=/usr/bin/ld \
   modules_prepare
-cp "$HANDOFF_ROOT/.build/linux-build/vmlinux.symvers" \
-   "$HANDOFF_ROOT/.build/linux-build/Module.symvers"
-make -C $UVM_ROOT/sw/linux O="$HANDOFF_ROOT/.build/linux-build" \
+cp "$LINUX_BUILD/vmlinux.symvers" \
+   "$LINUX_BUILD/Module.symvers"
+make -C $LINUX_SRC O="$LINUX_BUILD" \
   ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=/usr/bin/gcc HOSTLD=/usr/bin/ld \
-  M="$HANDOFF_ROOT/uvm-qemu-cosim-full/linux-driver" modules
+  M="$HDVP_REPO_ROOT/linux-driver" modules
 ```
 
 initramfs 为静态 `/init` + `/vcore_dma.ko` 的 newc cpio.gz（约 304 KiB），位于
@@ -137,7 +137,7 @@ initramfs 为静态 `/init` + `/vcore_dma.ko` 的 newc cpio.gz（约 304 KiB）�
 命令（工作目录为包根）：
 
 ```bash
-./uvm-qemu-cosim-full/linux-driver/run_linux_dma_test.sh \
+./linux-driver/run_linux_dma_test.sh \
   > .build/target-2026-12-21/linux-dma-test.log 2>&1
 ```
 
@@ -205,7 +205,7 @@ SV 侧日志（`stdbuf -oL` 保证刷新）：
    DMA 映射失败回退、字符设备或 sysfs 用户态接口；建议按 `dma_vplan_test.c`
    的 V7/V11 时序补充。
 4. **rootfs**：当前为静态 `/init` 最小 initramfs，无 busybox/shell；如需完整
-   Linux 用户态，可在 `$UVM_ROOT/sw/buildroot` 配置最小 aarch64
+   Linux 用户态，可在 `$BUILDROOT_SRC` 配置最小 aarch64
    busybox initramfs（`LINUX_OVERRIDE_SRCDIR` 已指向 `sw/linux`，但需要
    Buildroot 工具链/下载缓存）。
 5. **回归集成**：目标机尚无 VCS/UVM 22/22；`LINUX-DMA-01` 作为目标机独立
@@ -218,7 +218,7 @@ SV 侧日志（`stdbuf -oL` 保证刷新）：
 
 ### 8.1 驱动结构
 
-`uvm-qemu-cosim-full/linux-driver/vcore_dma.c` 已从“platform driver + 内置拷贝”
+`linux-driver/vcore_dma.c` 已从“platform driver + 内置拷贝”
 重构为 **dmaengine provider**，同时对旧 `LINUX-DMA-01` 直接 selftest 保持兼容
 （`self_test=1` 默认在 `probe` 注册 dmaengine 前运行；可 `self_test=0` 关闭）。
 
@@ -317,7 +317,7 @@ tasklet: vcore_dma_tasklet()
 `CONFIG_DMA_ENGINE_RAID=y` 已自动满足），只构建单模块目标：
 
 ```bash
-make -C $UVM_ROOT/sw/linux O="$HANDOFF_ROOT/.build/linux-build" \
+make -C $LINUX_SRC O="$LINUX_BUILD" \
   ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=/usr/bin/gcc HOSTLD=/usr/bin/ld \
   drivers/dma/dmatest.ko
 # 产物：.build/linux-build/drivers/dma/dmatest.ko
@@ -546,7 +546,7 @@ R5 单核基线哈希和 R1–R4 旧证据哈希未变。
 
 ## 14. 2026-12-22 独立复审修复（KDMA-14/15 review）
 
-复审报告：`$UVM_ROOT/KDMA-14-15-REVIEW-2026-12-22.md`；修复报告：
+复审报告：`$HDVP_WORKSPACE_ROOT/KDMA-14-15-REVIEW-2026-12-22.md`；修复报告：
 [kdma14-15-review-fix-report.md](kdma14-15-review-fix-report.md)；证据：
 [kdma14-15-review-fix-evidence.md](kdma14-15-review-fix-evidence.md)；最终证据
 `$HOME/uvm-cosim/logs/pi-kdma14-15-20261222-final5/`（122/122 PASS，

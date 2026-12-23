@@ -1,0 +1,39 @@
+# Copy to $HDVP_WORKSPACE_ROOT/workspace-local.conf (untracked, host-local)
+# and adjust for this machine.  All values are optional; scripts honor values
+# already present in the environment and use ":=" assignments so environment
+# overrides win.
+
+: "${HDVP_HOST_CHECKS:=1}"
+
+# Optional read-only location of the legacy UVM/QEMU workspace used only for
+# historical baseline checks.  No build or test depends on it.
+: "${LOCAL_LEGACY_WORKSPACE_ROOT:=/path/to/legacy-workspace}"
+
+# Expected source/tool pins (upstream Git baselines).
+: "${LOCAL_QEMU_PIN:=3e0bcba1ca7d6607ca49a988d165f052a3a53323}"
+: "${LOCAL_OT_PIN:=7433c2bb5a488beddffcacf15f821bd194cc60f0}"
+: "${LOCAL_LINUX_HEAD:=d74658b96e25068f71203c4be3d2c2c827f8b10c}"
+: "${LOCAL_BASELINE_COMMIT:=6dad23687b7fbce6429ae3d9c3bf665e6a66a39c}"
+
+# Optional expected artifact hashes (fill after the local build).
+: "${LOCAL_QEMU_BIN_SHA:=}"
+: "${LOCAL_LINUX_RELEASE_IMAGE_SHA:=}"
+: "${LOCAL_LINUX_KASAN_IMAGE_SHA:=}"
+: "${LOCAL_LINUX_LOCKDEP_IMAGE_SHA:=}"
+: "${LOCAL_VERILATOR_MODEL_SHA:=}"
+: "${LOCAL_INITRAMFS_SHA:=}"
+
+# Optional sealed legacy evidence manifests (read-only checks; missing paths
+# are reported UNVERIFIED, never FAIL).
+: "${LOCAL_LEGACY_EVIDENCE_ROOT:=}"
+if [ -z "${LOCAL_LEGACY_EVIDENCE_SPECS+x}" ]; then
+  LOCAL_LEGACY_EVIDENCE_SPECS=(
+    # "directory-name|manifest-sha256"
+  )
+fi
+
+# Pre-switch PI targets consumed only by scripts/pi-switch.sh.
+: "${LOCAL_LEGACY_PI_DIR:=}"
+: "${LOCAL_LEGACY_PI_WORKSPACE_TARGET:=}"
+: "${LOCAL_LEGACY_PI_BUILD_TARGET:=}"
+: "${LOCAL_LEGACY_PI_TARGET:=}"

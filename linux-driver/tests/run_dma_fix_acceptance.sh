@@ -6,51 +6,20 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 DRIVER_DIR="$(cd "$HERE/.." && pwd -P)"
 COSIM_DIR="$(cd "$DRIVER_DIR/.." && pwd -P)"
-# Load standard workspace environment only when its logical workspace resolves
-# to this physical package (MIG-R1-01 package isolation; explicit env wins).
-pkgroot="$(cd "$HERE/../.." && pwd -P)"
-_uvm_workspace_env_loaded=0
-_uvm_scan_dir="$HERE"
-for _uvm_i in 1 2 3 4 5; do
-  if [ -f "$_uvm_scan_dir/env.sh" ] && grep -q "UVM/QEMU co-simulation workspace environment" "$_uvm_scan_dir/env.sh" 2>/dev/null; then
-    _uvm_cosim_real="$(readlink -f "$_uvm_scan_dir/workspace/uvm-qemu-cosim" 2>/dev/null || true)"
-    if [ -n "$_uvm_cosim_real" ] && [ "$_uvm_cosim_real" = "$pkgroot" ]; then
-      # shellcheck disable=SC1090
-      source "$_uvm_scan_dir/env.sh"
-      _uvm_workspace_env_loaded=1
-      break
-    fi
-  fi
-  _uvm_scan_dir="$(dirname "$_uvm_scan_dir")"
-done
-if [ "$_uvm_workspace_env_loaded" = 1 ]; then
-  unset _uvm_scan_dir _uvm_i _uvm_cosim_real pkgroot _uvm_workspace_env_loaded
-else
-  if [ -n "${UVM_ENV_ROOT:-}" ]; then
-    _uvm_amb_cosim="$(readlink -f "$UVM_ENV_ROOT/workspace/uvm-qemu-cosim" 2>/dev/null || true)"
-    if [ "$_uvm_amb_cosim" != "$pkgroot" ]; then
-      echo "ERROR: inherited workspace environment from $UVM_ENV_ROOT does not match this package ($pkgroot); start a clean shell or source this workspace's env.sh" >&2
-      exit 1
-    fi
-  fi
-  unset _uvm_scan_dir _uvm_i _uvm_cosim_real pkgroot _uvm_workspace_env_loaded _uvm_amb_cosim
-fi
-HANDOFF_ROOT="${HANDOFF_ROOT:-$(cd "$DRIVER_DIR/../.." && pwd -P)}"
-if [ -z "${KERNEL_SRC:-}" ]; then
-  if [ -n "${LINUX_SRC:-}" ]; then
-    KERNEL_SRC="$LINUX_SRC"
-  else
-    KERNEL_SRC="$(cd "$HANDOFF_ROOT/.." && pwd -P)/sw/linux"
-  fi
-fi
-TC="${TC:-${TOOLCHAIN_ROOT:-$HANDOFF_ROOT/.build/toolchain-aarch64}}"
-KERNEL_BUILD="${KERNEL_BUILD:-${LINUX_BUILD:-$HANDOFF_ROOT/.build/linux-build}}"
-LINUX_TEST_DIR="${LINUX_TEST_DIR:-$HANDOFF_ROOT/.build/linux-test}"
+REPO_ROOT="$(cd "$HERE/../.." && pwd -P)"
+# shellcheck source=../scripts/repo-env.sh
+source "$REPO_ROOT/scripts/repo-env.sh"
+hdvp_load_repo_env "$REPO_ROOT"
+PROJECT_ROOT="$REPO_ROOT"
+KERNEL_SRC="${KERNEL_SRC:-${LINUX_SRC:-$HDVP_WORKSPACE_ROOT/deps/linux}}"
+TC="${TC:-${TOOLCHAIN_ROOT:-$BUILD_ROOT/toolchain-aarch64}}"
+KERNEL_BUILD="${KERNEL_BUILD:-${LINUX_BUILD:-$BUILD_ROOT/linux-release}}"
+LINUX_TEST_DIR="${LINUX_TEST_DIR:-$BUILD_ROOT/initramfs}"
 if [ -z "${EVID_BASE:-}" ]; then
   if [ -n "${EVIDENCE_ROOT:-}" ]; then
     EVID_BASE="$EVIDENCE_ROOT/regression"
   else
-    EVID_BASE="$HANDOFF_ROOT/evidence/regression"
+    EVID_BASE="$REPO_ROOT/evidence/regression"
   fi
 fi
 TMP_BASE="${TMPDIR:-/tmp}"
@@ -102,10 +71,10 @@ mkdir -p "$EVID/build" "$EVID/cases" "$EVID/source/driver" "$EVID/source/tests"
 : > "$EVID/commands.log"
 cp_cmd() { echo "$*" >> "$EVID/commands.log"; }
 
-export HANDOFF_ROOT
+export HDVP_REPO_ROOT HDVP_WORKSPACE_ROOT
 export PATH="$TC/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$TC/usr/lib/x86_64-linux-gnu"
-export QEMU_BIN="${QEMU_BIN:-$HANDOFF_ROOT/qemu/build/qemu-system-aarch64}"
+export QEMU_BIN="${QEMU_BIN:-$REPO_ROOT/build/qemu/build/qemu-system-aarch64}"
 
 # ---- isolated source copy and per-run module builds (R3-03) ----------------
 SRC_COPY="$WORK/build/driver"
@@ -323,7 +292,7 @@ NOTRUN
 {
   echo "# PI DMA review fix acceptance evidence (R4 / round 5)"
   echo
-  echo "- Host/workspace: $HANDOFF_ROOT"
+  echo "- Host/workspace: $HDVP_WORKSPACE_ROOT"
   echo "- Kernel source: $KERNEL_SRC (7.4.0-rc7-gd74658b96e25)"
   echo "- Driver source sha256: $(sha256sum "$DRIVER_DIR/vcore_dma.c" | awk '{print $1}')"
   echo "- Result: $([ "$FAIL" = 0 ] && echo PASS || echo FAIL)"

@@ -5,43 +5,12 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
-# Load standard workspace environment only when its logical workspace resolves
-# to this physical package (MIG-R1-01 package isolation; explicit env wins).
-pkgroot="$(cd "$HERE/.." && pwd -P)"
-_uvm_workspace_env_loaded=0
-_uvm_scan_dir="$HERE"
-for _uvm_i in 1 2 3 4 5; do
-  if [ -f "$_uvm_scan_dir/env.sh" ] && grep -q "UVM/QEMU co-simulation workspace environment" "$_uvm_scan_dir/env.sh" 2>/dev/null; then
-    _uvm_cosim_real="$(readlink -f "$_uvm_scan_dir/workspace/uvm-qemu-cosim" 2>/dev/null || true)"
-    if [ -n "$_uvm_cosim_real" ] && [ "$_uvm_cosim_real" = "$pkgroot" ]; then
-      # shellcheck disable=SC1090
-      source "$_uvm_scan_dir/env.sh"
-      _uvm_workspace_env_loaded=1
-      break
-    fi
-  fi
-  _uvm_scan_dir="$(dirname "$_uvm_scan_dir")"
-done
-if [ "$_uvm_workspace_env_loaded" = 1 ]; then
-  unset _uvm_scan_dir _uvm_i _uvm_cosim_real pkgroot _uvm_workspace_env_loaded
-else
-  if [ -n "${UVM_ENV_ROOT:-}" ]; then
-    _uvm_amb_cosim="$(readlink -f "$UVM_ENV_ROOT/workspace/uvm-qemu-cosim" 2>/dev/null || true)"
-    if [ "$_uvm_amb_cosim" != "$pkgroot" ]; then
-      echo "ERROR: inherited workspace environment from $UVM_ENV_ROOT does not match this package ($pkgroot); start a clean shell or source this workspace's env.sh" >&2
-      exit 1
-    fi
-  fi
-  unset _uvm_scan_dir _uvm_i _uvm_cosim_real pkgroot _uvm_workspace_env_loaded _uvm_amb_cosim
-fi
+REPO_ROOT="$(cd "$HERE/.." && pwd -P)"
+# shellcheck source=../scripts/repo-env.sh
+source "$REPO_ROOT/scripts/repo-env.sh"
+hdvp_load_repo_env "$REPO_ROOT"
 if [ -z "${OT_DIR:-}" ]; then
-  if [ -d "$HERE/../../opentitan/hw/ip/dma" ]; then
-    OT_DIR="$(cd "$HERE/../../opentitan" && pwd -P)"
-  elif [ -d "$HERE/../../../opentitan/hw/ip/dma" ]; then
-    OT_DIR="$(cd "$HERE/../../../opentitan" && pwd -P)"
-  else
-    OT_DIR="$(cd "$HERE/../../.." && pwd -P)/opentitan"
-  fi
+  OT_DIR="$REPO_ROOT/third_party/opentitan"
 fi
 BUILD_DIR="${BUILD_DIR:-${TMPDIR:-/tmp}/dma_verilator}"
 
@@ -49,10 +18,9 @@ if [ -z "${VERILATOR:-}" ]; then
   VERILATOR="$(command -v verilator 2>/dev/null || true)"
 fi
 if [ -z "${VERILATOR:-}" ]; then
-  for p in "$HERE/../../deps/verilator-5.038/bin/verilator" \
-           "$HERE/../../.deps/verilator-5.038/bin/verilator" \
-           "$HERE/../../../deps/verilator-5.038/bin/verilator" \
-           "$HERE/../../../.deps/verilator-5.038/bin/verilator"; do
+  for p in "$REPO_ROOT/../deps/verilator-5.038/bin/verilator" \
+           "$REPO_ROOT/deps/verilator-5.038/bin/verilator" \
+           "$REPO_ROOT/.deps/verilator-5.038/bin/verilator"; do
     if [ -x "$p" ]; then VERILATOR="$p"; break; fi
   done
 fi

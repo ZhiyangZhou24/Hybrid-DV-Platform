@@ -3,7 +3,7 @@
 - 日期：2026-12-16
 - 来源：`opentitan/`（OpenTitan commit `7433c2bb5a488beddffcacf15f821bd194cc60f0`，master，Apache-2.0）
 - DUT IP：`opentitan/hw/ip/dma`（`rtl/dma.sv`、`dma_reg_top.sv`、`dma_reg_pkg.sv`、`dma_pkg.sv`）
-- 原型代码：`uvm-qemu-cosim-full/proto/opentitan_dma/`
+- 原型代码：`proto/opentitan_dma/`
 
 ## 结论
 
