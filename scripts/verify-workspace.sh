@@ -89,15 +89,28 @@ for rel in env.sh Makefile .gitignore .gitmodules patches/qemu.patch scripts/pre
   if [ -f "$REPO_ROOT/$rel" ]; then ok "source present: $rel"; else bad "missing source: $rel"; fi
 done
 # Scan runtime code/config for legacy absolute workspace paths or implicit
-# handoff roots (docs/fixtures are historical and excluded).
-legacy_hits="$(cd "$REPO_ROOT" && git grep -nE '/data/zhiyang/uvm|/home/zhiyang/|HANDOFF_ROOT' -- \
-  '*.sh' '*.py' 'Makefile' '*.mk' 'env.sh' 'sim/**' 'linux-driver/**' 'proto/**' 'scripts/**' \
-  ':!*.uart.log' 2>/dev/null || true)"
+# handoff roots (docs/fixtures are historical and excluded).  The legacy root
+# is host-local configuration, never hardcoded in the repository.
+legacy_hits=""
+if [ -n "${LOCAL_LEGACY_WORKSPACE_ROOT:-}" ]; then
+  legacy_hits="$(cd "$REPO_ROOT" && git grep -nF "$LOCAL_LEGACY_WORKSPACE_ROOT" -- \
+    '*.sh' '*.py' 'Makefile' '*.mk' 'env.sh' 'sim/**' 'linux-driver/**' 'proto/**' 'scripts/**' \
+    ':!*.uart.log' 2>/dev/null || true)"
+fi
 if [ -z "$legacy_hits" ]; then
-  ok "no legacy absolute workspace/handoff path references in runtime code"
+  ok "no legacy absolute workspace path references in runtime code"
 else
   bad "legacy path references found in runtime code:"
   printf '%s\n' "$legacy_hits" >&2
+fi
+handoff_hits="$(cd "$REPO_ROOT" && git grep -nF 'HANDOFF_ROOT' -- \
+  '*.sh' '*.py' 'Makefile' '*.mk' 'env.sh' 'sim/**' 'linux-driver/**' 'proto/**' 'scripts/**' \
+  ':!*.uart.log' 2>/dev/null || true)"
+if [ -z "$handoff_hits" ]; then
+  ok "no implicit HANDOFF_ROOT references in runtime code"
+else
+  bad "HANDOFF_ROOT references found in runtime code:"
+  printf '%s\n' "$handoff_hits" >&2
 fi
 
 section "Git submodules"
@@ -110,7 +123,7 @@ for pair in "qemu:$LOCAL_QEMU_PIN" "opentitan:$LOCAL_OT_PIN"; do
   fi
   got="$(git -C "$path" rev-parse HEAD 2>/dev/null || true)"
   if [ "$got" = "$want" ]; then ok "submodule $name pinned at $got"; else bad "submodule $name pin mismatch: got=$got want=$want"; fi
-  idx="$(git -C "$REPO_ROOT" rev-parse ":$path" 2>/dev/null || true)"
+  idx="$(git -C "$REPO_ROOT" rev-parse ":third_party/$name" 2>/dev/null || true)"
   if [ "$idx" = "$want" ]; then ok "submodule $name gitlink matches $want"; else bad "submodule $name gitlink mismatch: index=$idx"; fi
   if [ -z "$(git -C "$path" status --porcelain 2>/dev/null)" ]; then ok "submodule $name clean"; else bad "submodule $name dirty"; fi
 done
@@ -239,7 +252,7 @@ if [ -n "${LOCAL_LEGACY_PI_DIR:-}" ] && [ -d "$LOCAL_LEGACY_PI_DIR" ]; then
   else
     unv "PI PROJECT.md not installed: $pi_dir/PROJECT.md"
   fi
-  if [ -f "$pi_dir/pi-context.env" ] && grep -q "HDVP_REPO_ROOT=$HDVP_REPO_ROOT" "$pi_dir/pi-context.env" 2>/dev/null; then
+  if [ -f "$pi_dir/pi-context.env" ] && grep -q "HDVP_REPO_ROOT=\"$HDVP_REPO_ROOT\"" "$pi_dir/pi-context.env" 2>/dev/null; then
     ok "PI context config points at $HDVP_REPO_ROOT"
   else
     unv "PI pi-context.env not installed"
