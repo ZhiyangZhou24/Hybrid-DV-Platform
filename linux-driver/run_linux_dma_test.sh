@@ -5,42 +5,16 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
-# Load standard workspace environment only when its logical workspace resolves
-# to this physical package (MIG-R1-01 package isolation; explicit env wins).
-pkgroot="$(cd "$HERE/.." && pwd -P)"
-_uvm_workspace_env_loaded=0
-_uvm_scan_dir="$HERE"
-for _uvm_i in 1 2 3 4 5; do
-  if [ -f "$_uvm_scan_dir/env.sh" ] && grep -q "UVM/QEMU co-simulation workspace environment" "$_uvm_scan_dir/env.sh" 2>/dev/null; then
-    _uvm_cosim_real="$(readlink -f "$_uvm_scan_dir/workspace/uvm-qemu-cosim" 2>/dev/null || true)"
-    if [ -n "$_uvm_cosim_real" ] && [ "$_uvm_cosim_real" = "$pkgroot" ]; then
-      # shellcheck disable=SC1090
-      source "$_uvm_scan_dir/env.sh"
-      _uvm_workspace_env_loaded=1
-      break
-    fi
-  fi
-  _uvm_scan_dir="$(dirname "$_uvm_scan_dir")"
-done
-if [ "$_uvm_workspace_env_loaded" = 1 ]; then
-  unset _uvm_scan_dir _uvm_i _uvm_cosim_real pkgroot _uvm_workspace_env_loaded
-else
-  if [ -n "${UVM_ENV_ROOT:-}" ]; then
-    _uvm_amb_cosim="$(readlink -f "$UVM_ENV_ROOT/workspace/uvm-qemu-cosim" 2>/dev/null || true)"
-    if [ "$_uvm_amb_cosim" != "$pkgroot" ]; then
-      echo "ERROR: inherited workspace environment from $UVM_ENV_ROOT does not match this package ($pkgroot); start a clean shell or source this workspace's env.sh" >&2
-      exit 1
-    fi
-  fi
-  unset _uvm_scan_dir _uvm_i _uvm_cosim_real pkgroot _uvm_workspace_env_loaded _uvm_amb_cosim
-fi
-HANDOFF_ROOT="${HANDOFF_ROOT:-$(cd "$HERE/../.." && pwd -P)}"
-LINUX_BUILD="${LINUX_BUILD:-$HANDOFF_ROOT/.build/linux-build}"
-LINUX_TEST_DIR="${LINUX_TEST_DIR:-$HANDOFF_ROOT/.build/linux-test}"
+REPO_ROOT="$(cd "$HERE/.." && pwd -P)"
+# shellcheck source=../scripts/repo-env.sh
+source "$REPO_ROOT/scripts/repo-env.sh"
+hdvp_load_repo_env "$REPO_ROOT"
+LINUX_BUILD="${LINUX_BUILD:-$BUILD_ROOT/linux-release}"
+LINUX_TEST_DIR="${LINUX_TEST_DIR:-$BUILD_ROOT/initramfs}"
 KERNEL_IMAGE="${KERNEL_IMAGE:-$LINUX_BUILD/arch/arm64/boot/Image}"
 DTB="${DTB:-$LINUX_TEST_DIR/vcore.dtb}"
 INITRAMFS="${INITRAMFS:-$LINUX_TEST_DIR/initramfs-linux.cpio.gz}"
-QEMU="${QEMU_BIN:-$HANDOFF_ROOT/qemu/build/qemu-system-aarch64}"
+QEMU="${QEMU_BIN:-$REPO_ROOT/build/qemu/build/qemu-system-aarch64}"
 if [ -z "${DMA_VERILATOR_SIMV:-}" ]; then
   if [ -n "${DMA_SIMV:-}" ]; then
     DMA_VERILATOR_SIMV="$DMA_SIMV"   # legacy explicit override for this entry

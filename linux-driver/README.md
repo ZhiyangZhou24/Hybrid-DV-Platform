@@ -1,7 +1,8 @@
 # vcore Linux DMA dmaengine driver（P0-G + dmatest）
 
-位于 `uvm-qemu-cosim-full/linux-driver/`，配套文档见
-`uvm-qemu-cosim-full/docs/p0g-linux-driver.md`。
+位于本仓库 `linux-driver/`，配套文档见 `$HDVP_REPO_ROOT/docs/p0g-linux-driver.md`。
+开发前请在干净 shell 中 `source "$HDVP_REPO_ROOT/env.sh"`（旧 UVM 工作空间的
+`env.sh` 会被拒绝）。
 
 ## 架构
 
@@ -35,28 +36,29 @@
 目标机内核 `.config` 已启用：
 
 ```bash
-$UVM_ROOT/sw/linux/scripts/config --file .build/linux-build/.config -m DMATEST
-make -C $UVM_ROOT/sw/linux O="$HANDOFF_ROOT/.build/linux-build" \
+$LINUX_SRC/scripts/config --file "$LINUX_BUILD/.config" -m DMATEST
+make -C "$LINUX_SRC" O="$LINUX_BUILD" \
   ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=/usr/bin/gcc HOSTLD=/usr/bin/ld \
   olddefconfig
-make -C $UVM_ROOT/sw/linux O="$HANDOFF_ROOT/.build/linux-build" \
+make -C "$LINUX_SRC" O="$LINUX_BUILD" \
   ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=/usr/bin/gcc HOSTLD=/usr/bin/ld \
   drivers/dma/dmatest.ko
 ```
 
 > 不要用 `M=drivers/dma modules`：该目录下其他厂商 DMA 模块（如 ti/k3-udma）
 > 会因未构建依赖符号导致 modpost 失败；单目标 `drivers/dma/dmatest.ko` 可正常生成。
-> 产物：`.build/linux-build/drivers/dma/dmatest.ko`。
+> 产物：`$LINUX_BUILD/drivers/dma/dmatest.ko`。
 
 ## 运行
 
 ```bash
-cd $UVM_ROOT/uvm-qemu-cosim-handoff-2026-12-20
-./uvm-qemu-cosim-full/linux-driver/run_linux_dma_test.sh
+source "$HDVP_REPO_ROOT/env.sh"
+"$LINUX_DRIVER_DIR/run_linux_dma_test.sh"
 # 期望：LINUX-DMA-01: PASS (qemu_rc=0)
+# 默认使用 $LINUX_TEST_DIR/{vcore.dtb,initramfs-linux.cpio.gz}（由当前 init.c 构建）
 ```
 
-默认 initramfs（`.build/linux-test/initramfs-linux.cpio.gz`）内已包含
+默认 initramfs（`$LINUX_TEST_DIR/initramfs-linux.cpio.gz`）内已包含
 `vcore_dma.ko` 与 `dmatest.ko`；`init.c` 默认用参数：
 
 ```
@@ -203,12 +205,9 @@ provider 主路径未改，`vcore_dma.c` SHA-256 保持
 验收复跑（已有 O_KASAN/O_LOCK 构建树时）：
 
 ```bash
-source /tmp/pi-kdma14-15-paths.sh
-H=$UVM_ROOT/uvm-qemu-cosim-handoff-2026-12-20
-PREP_RUN=$RUN \
-DEBUG_KASAN_O=$O_KASAN KASAN_IMAGE=$O_KASAN/arch/arm64/boot/Image \
-DEBUG_LOCK_O=$O_LOCK LOCK_IMAGE=$O_LOCK/arch/arm64/boot/Image \
-  "$H/uvm-qemu-cosim-full/linux-driver/tests/run_kdma14_15_acceptance.sh" \
+source "$HDVP_REPO_ROOT/env.sh"
+"$LINUX_DRIVER_DIR/tests/run_kdma14_15_acceptance.sh" \
+  --evid "$NEW_UNIQUE_EVID/kdma" \
   --group all --profile all --release-repeat 3 --release-xcore 10 \
   --debug-xcore 2 --uart-repeat 10
 ```

@@ -160,3 +160,30 @@ P0/P1 core 条目已全部完成并通过 13/13 功能回归 + 4 个性能基准
 - [x] 新增负例 81–86；验证器样本 88/88 PASS。
 - [x] final6 封存 119 份 UART 重放 119/119 PASS；目录安全 3+3 PASS；
   final4/5/6 未改；未重跑 QEMU/Linux 仿真；OBS-01 保持历史未复现。
+
+
+## 2026-12-23 Hybrid-DV-Platform 工作空间建立（HDVP-01..08）
+
+- [x] 正式开发基线迁移到 GitHub 仓库 `ZhiyangZhou24/Hybrid-DV-Platform`
+  （基线 `6dad23687b7fbce6429ae3d9c3bf665e6a66a39c`，分支 `migration/hdvp-workspace-bringup`）。
+- [x] 新工作空间 `$HDVP_WORKSPACE_ROOT/`：仓库 `hybrid_dv_platform/`、
+  外部 `deps/`（Linux 源码、Verilator 5.038）、`build/`（Linux release/KASAN/lockdep、
+  工具链、initramfs、DTB、Verilator 缓存）、`evidence/`、`reviews/`、`archive/`。
+- [x] 独立 `env.sh`、`scripts/check-env.sh`、`scripts/verify-workspace.sh`、
+  `workspace-local.conf.example` 与 `.gitignore`；旧 UVM 环境变量拒绝混用，
+  跨 HDVP 工作空间 provenance 切换与显式覆盖保留。
+- [x] QEMU/OpenTitan 子模块固定基线；`make deps`、`make prepare-qemu`、`make qemu`；
+  `patches/qemu.patch` 完整应用，bridge symlink 指向本仓库 `shared/` 单一权威。
+- [x] 三套 Linux 内核在新源码路径独立重建（不复用旧 `.cmd` 绝对路径构建树）；
+  当前 `init.c` 生成含 `snapshot` 与 `uart_drain` 标记的新版 initramfs/DTB。
+- [x] PI 入口 `$HOME/uvm-cosim/{workspace,build,pi}` 通过
+  `scripts/pi-switch.sh` 切换到新仓库/新构建；保留 `legacy-*` 只读访问与
+  `scripts/pi-rollback.sh` 所有权安全回滚；更新 `PROJECT.md`/`pi-context.env`。
+- [x] 完整回归矩阵：C bridge/L0、Verilator DMA T1–T8/V1–V12/route/SRAM/guard、
+  Linux dmatest/validator 88、KDMA-14/15 完整 acceptance matrix、隔离与 PI 测试。
+- [ ] 性能基线：VCS/Verilator-UVM 性能与 22/22 功能回归待有 VCS/UVM/license 环境
+  补跑（当前主机无 VCS/UVM 源码，标记 BLOCKED/UNVERIFIED）。
+- [ ] KDMA-15 组合内核（KASAN+lockdep+DMA_API_DEBUG 同内核）仍需扩大 guest RAM 并同步
+  DTB/backend/DPI_RAM/DMA 范围/路由边界测试；当前按拆分 profile 验证。
+- [ ] 产品化 backlog 保持：SG/memset/xor/pq/inline SHA dmaengine 暴露、多 AXI ID/
+  多窗口/IOMMU/SMMU、热复位/确定性重放、多 QEMU 共享 shm 等。

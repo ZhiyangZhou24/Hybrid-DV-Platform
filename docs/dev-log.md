@@ -242,9 +242,9 @@
   - 更新 `shared/bridge_abi.h`、新增 `shared/bridge_client.{h,c}`；
   - 更新 QEMU 补丁（多 producer/BQL release/IRQ BH/requester_id+MemTxAttrs），clean 重编
     `qemu-system-aarch64` 成功；
-  - 覆盖同步 `uvm-qemu-cosim-full/`（DL-10~DL-13 代码/文档/session）；
+  - 覆盖同步 ``（DL-10~DL-13 代码/文档/session）；
   - 导入 session `session-2026-12-18.jsonl`（1366 条，id `01a279c6-...`，cwd 改为
-    `/home/joey/workspace/uvm`，旧本地分支备份在 `export/session-backup/`）。
+    `<legacy-workspace>`，旧本地分支备份在 `export/session-backup/`）。
 - 交接包中“待有 VCS 环境补跑”项全部验证 PASS：
   - `tests/run_tests.py`（clean 重编，含新增 case）→ **15/15 PASS**：
     新增 `AXI-PROXY-MT-01`（AC-01..AC-07）与 `VCORE-SYNC-01` 均通过；

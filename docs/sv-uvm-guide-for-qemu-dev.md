@@ -10,7 +10,7 @@
 - `docs/figures/dma_arch_compare.svg` —— Verilator harness vs VCS + UVM 的结构与数据流
 - `docs/figures/dma_call_graph.svg` —— DPI-C 函数 call 关系
 
-本指南所有路径均相对 `uvm-qemu-cosim-full/`。
+本指南所有路径均相对 ``。
 
 ---
 
@@ -19,7 +19,7 @@
 当前环境没有 VCS，但有 Verilator + 已编译好的 QEMU。先跑这两条：
 
 ```bash
-cd uvm-qemu-cosim-full/sim
+cd sim
 
 # 1) 纯 Verilator 单测：DMA 拷贝/宽度/FIXED/WRAP/SHA-256/错误路径
 make dma-verilator
@@ -546,7 +546,7 @@ Lightweight，一种简单的 req/resp 总线，类似精简版 AXI-Lite）。�
 ### Step 0：环境/构建命令确认
 
 ```bash
-cd uvm-qemu-cosim-full/sim
+cd sim
 make guest/dma_test.elf     # clang + ld.lld 编译 bare-metal guest（不需要 VCS）
 make dma-verilator          # 纯 Verilator 单测（不需要 QEMU/VCS）
 make dma-verilator-qemu     # QEMU + guest + DMA + Verilator harness（不需要 VCS）
@@ -568,7 +568,7 @@ make dma-verilator-qemu     # QEMU + guest + DMA + Verilator harness（不需要
 可以跑一个最小 M1 实验（不涉及 DMA/QEMU guest，只需 C stub + QEMU HMP）：
 
 ```bash
-cd uvm-qemu-cosim-full/sim
+cd sim
 make bridge/test_bridge
 rm -f /dev/shm/uvm_bridge
 ./bridge/test_bridge &                     # 扮演 SV 端，偏移 0 返回 0xdeadbeef
@@ -599,7 +599,7 @@ printf 'xp /1wx 0x0e000000\nquit\n' | \
 用命令快速定位 RTL 关键段：
 
 ```bash
-cd $UVM_ROOT/opentitan
+cd $OT_DIR
 # 看模块端口/状态机/关键寄存器信号
 rg -n "module dma|ctrl_state_q|DmaIdle|DmaAddrSetup|DmaSendRead|DmaSendWrite|prim_intr_hw" hw/ip/dma/rtl/dma.sv | head -40
 rg -n "tlul_cmd_intg_chk|tlul_adapter_reg|intr_state" hw/ip/dma/rtl/dma_reg_top.sv | head -20
@@ -628,7 +628,7 @@ sed -n '1,120p' sw/device/lib/testing/dma_testutils.c
 ### Step 5：跑 QEMU + guest 全链路并读日志
 
 ```bash
-cd uvm-qemu-cosim-full/sim
+cd sim
 make dma-verilator-qemu
 ```
 
@@ -646,7 +646,7 @@ make dma-verilator-qemu
 ### Step 6：如果有 VCS（或在有 VCS 的机器上）
 
 ```bash
-cd uvm-qemu-cosim-full/sim
+cd sim
 make dma-smoke      # 编译 simv_dma（UVM）+ QEMU + guest
 ```
 
@@ -744,7 +744,7 @@ make dma-smoke      # 编译 simv_dma（UVM）+ QEMU + guest
 ## 8. 文件地图（从哪看起）
 
 ```
-uvm-qemu-cosim-full/
+
 ├── shared/bridge_abi.h                 ← Step 1：共享内存 ABI（C）
 ├── sim/bridge/dpi_bridge.c/.h          ← Step 1：DPI-C 函数实现（C）
 ├── sim/sv/cosim_dpi.svh, ram_dpi.svh   ← Step 1/2：DPI import 声明
@@ -768,8 +768,8 @@ uvm-qemu-cosim-full/
 ├── docs/opentitan-dma-eval.md           ← DMA 评估/实现进展
 └── docs/dma-verilator-vs-vcs.md         ← 两份流程图说明
 外部依赖：
-  $UVM_ROOT/opentitan/hw/ip/dma/  ← OpenTitan DMA 文档与 RTL
-  $UVM_ROOT/qemu/                 ← QEMU v10.2.4 + axi-proxy 补丁
+  $OT_DIR/hw/ip/dma/  ← OpenTitan DMA 文档与 RTL
+  $QEMU_SRC/                 ← QEMU v10.2.4 + axi-proxy 补丁
 ```
 
 ---

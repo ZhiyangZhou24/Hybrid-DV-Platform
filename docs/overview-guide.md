@@ -2,7 +2,7 @@
 
 > 2026-12-20 更新，面向熟悉 QEMU/C、刚接触 SV/UVM 的开发者。
 >
-> 本文适用于本包的 ABI v3 工程。下文路径以解压目录下的 `uvm-qemu-cosim-full/` 为根。
+> 本文适用于本包的 ABI v3 工程。下文路径以解压目录下的 `` 为根。
 
 **初版历史基线**　VCS 和 Verilator/UVM 各通过 22/22 项功能用例。复测命令见第 6 节，逐项结果与日志见第 7 节。升级时务必同时更新 QEMU、DPI 和仿真器，ABI v2 的控制文件不能复用。
 
@@ -10,7 +10,7 @@
 
 默认保持异步。可选 [时间观测](time-observe.md)、[单核量子同步](quantum-sync.md)、[故障保护](quantum-faults.md) 与[时间精度验收](quantum-timing.md)。当前 28 项 DPI 声明。后文的 24 项记录为升级前历史基线。
 
-[反向访问](reverse-access.md) 启用时，设备槽 7 由 SV 发请求、QEMU 主循环响应。普通正向 MMIO 仍走槽 0。默认使用共享 RAM 的 OpenTitan DMA 可按 [地址路由说明](dma-routing.md) 启用 QEMU RAM、设备寄存器与 4 KiB SV 本地存储。源机实测及后续任务见[交接首页](../../README.md)。
+[反向访问](reverse-access.md) 启用时，设备槽 7 由 SV 发请求、QEMU 主循环响应。普通正向 MMIO 仍走槽 0。默认使用共享 RAM 的 OpenTitan DMA 可按 [地址路由说明](dma-routing.md) 启用 QEMU RAM、设备寄存器与 4 KiB SV 本地存储。源机实测及后续任务见[项目首页](../README.md)。
 
 ## 1. 从一笔 guest 访问看平台
 
@@ -31,7 +31,7 @@ guest RAM ←────────────────────── 
 | 要追踪的问题 | 入口 |
 |---|---|
 | 两端如何解释同一块内存 | [bridge_abi.h](../shared/bridge_abi.h) 和 [ABI v3 说明](../docs/abi-v3.md) |
-| 多个 vCPU 的请求如何配对 | [bridge_client.c](../shared/bridge_client.c) 和 [QEMU v10.2.4 补丁](../qemu/qemu-uvm-proxy-v10.2.4.patch) |
+| 多个 vCPU 的请求如何配对 | [bridge_client.c](../shared/bridge_client.c) 和 [QEMU v10.2.4 补丁](../patches/qemu.patch) |
 | SV 如何取得请求和访问 RAM | [dpi_bridge.c](../sim/bridge/dpi_bridge.c)、[cosim_dpi.svh](../sim/sv/cosim_dpi.svh)、[ram_dpi.svh](../sim/sv/ram_dpi.svh) |
 | MMIO 如何变成 AXI 波形 | [dpi_bridge.sv](../sim/sv/dpi_bridge.sv)、[axi_master_agent.sv](../sim/sv/axi_master_agent.sv) |
 | DMA 如何访问 guest 内存 | [dma_dut_wrapper.sv](../sim/sv/dma_dut_wrapper.sv)、[tlul_mem_shared.sv](../sim/sv/tlul_mem_shared.sv) |
@@ -180,29 +180,31 @@ guest 把源地址、目标地址和长度写入 CSR 后，DMA 通过 `host_tl_h
 
 ## 6. 在本机复测
 
-以下命令均针对当前工程。QEMU 使用 v10.2.4 加本工程补丁，OpenTitan 源码位于 `../opentitan`。先确认执行目录，避免误用交接包中的旧二进制。
+以下命令均针对当前工程。QEMU 使用 v10.2.4 加本仓库 `patches/qemu.patch`，OpenTitan 源码位于 `third_party/opentitan`（`$OT_DIR`）。先确认执行目录与环境，避免误用旧工作空间的二进制。
 
 ```bash
-cd "$HANDOFF_ROOT/uvm-qemu-cosim-full"
+cd "$HDVP_REPO_ROOT"
 python3 -B sim/tests/run_tests.py --list
 ```
 
 ### 6.1 ABI 或客户端源码变更后
 
-已应用补丁且配置过构建目录的 `../qemu` 通过符号链接引用同级 `../shared`。下列复制会覆盖该目录中的三个文件。若那里有独立改动，先比较并合并差异。
+`shared/` 是本仓库 ABI 与 BridgeClient 的唯一权威。`make prepare-qemu` 生成的
+`$QEMU_WORKTREE` 中 bridge 文件通过符号链接指向本仓库 `shared/`；修改共享 ABI
+或客户端后同时重编 QEMU 与仿真器：
 
 ```bash
-mkdir -p ../shared
-cp shared/bridge_abi.h shared/bridge_client.c shared/bridge_client.h ../shared/
-ninja -C ../qemu/build qemu-system-aarch64
-make -C sim bridge-restart-test
+source "$HDVP_REPO_ROOT/env.sh"
+make prepare-qemu
+ninja -C "$QEMU_WORKTREE/build" qemu-system-aarch64
+make -C "$SIM_DIR" bridge-restart-test
 ```
 
 ### 6.2 VCS/UVM 完整功能回归
 
 ```bash
 # 先按本机配置加载 VCS 环境
-cd "$HANDOFF_ROOT/uvm-qemu-cosim-full/sim"
+cd "$HDVP_REPO_ROOT/sim"
 mkdir -p tests/results
 out=$(mktemp -d "$PWD/tests/results/vcs-XXXXXXXX")
 set -o pipefail
@@ -214,7 +216,7 @@ python3 tests/run_tests.py --json "$out/functional.json" 2>&1 | tee "$out/run.lo
 ### 6.3 Verilator/UVM 完整功能回归
 
 ```bash
-cd "$HANDOFF_ROOT/uvm-qemu-cosim-full"
+cd "$HDVP_REPO_ROOT"
 make -C sim test-verilator-uvm
 ```
 
@@ -223,7 +225,7 @@ make -C sim test-verilator-uvm
 ### 6.4 只复测独立 DMA 测试台
 
 ```bash
-cd "$HANDOFF_ROOT/uvm-qemu-cosim-full"
+cd "$HDVP_REPO_ROOT"
 make -C sim dma-guard-verilator-qemu dma-verilator-qemu dma-vplan-verilator-qemu
 ```
 
@@ -235,8 +237,8 @@ make -C sim dma-guard-verilator-qemu dma-verilator-qemu dma-vplan-verilator-qemu
 
 | 环境 | 构建与结果 | 原始记录 |
 |---|---|---|
-| VCS O-2018.09-SP2 Full64 | 增量构建，22/22 通过 | [functional.json](../sim/tests/results/vcs-abi-v3-20261220-001632/functional.json) · [run.log](../sim/tests/results/vcs-abi-v3-20261220-001632/run.log) |
-| Verilator 5.052 + Accellera UVM | 源码构建，22/22 通过 | [functional.json](../sim/tests/results/abi-v3-recheck/functional.json) · [functional.log](../sim/tests/results/abi-v3-recheck/functional.log) |
+| VCS O-2018.09-SP2 Full64 | 历史记录 22/22 通过（结果归档于旧工作空间，不随仓库分发） | 旧工作空间只读证据 |
+| Verilator 5.052 + Accellera UVM | 历史记录 22/22 通过（结果归档于旧工作空间，不随仓库分发） | 旧工作空间只读证据 |
 
 对由 guest 写 finish 的 UVM 联仿用例，检查自然退出、进程返回码、唯一且为零的 `VCORE_FINISH`、唯一且为零的 `UVM_ERROR` 和 `UVM_FATAL` 汇总，以及用例自己的数据和日志断言。负向用例会主动制造错误，必须命中预期错误条件才能通过。
 

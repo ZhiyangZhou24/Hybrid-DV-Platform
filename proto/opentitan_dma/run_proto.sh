@@ -4,16 +4,11 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
-if [ -z "${OT_DIR:-}" ]; then
-  for _cand in "$HERE/../../../../opentitan" "$HERE/../../../opentitan" "$HERE/../../opentitan"; do
-    if [ -f "$_cand/hw/ip/dma/rtl/dma.sv" ]; then
-      OT_DIR="$(cd "$_cand" && pwd -P)"
-      break
-    fi
-  done
-  OT_DIR="${OT_DIR:-$HERE/../../../../opentitan}"
-  unset _cand
-fi
+REPO_ROOT="$(cd "$HERE/../.." && pwd -P)"
+# shellcheck source=../../scripts/repo-env.sh
+source "$REPO_ROOT/scripts/repo-env.sh"
+hdvp_load_repo_env "$REPO_ROOT"
+OT_DIR="${OT_DIR:-$REPO_ROOT/third_party/opentitan}"
 BUILD_DIR="${BUILD_DIR:-${TMPDIR:-/tmp}/opentitan_dma_proto}"
 
 if [ ! -f "$OT_DIR/hw/ip/dma/rtl/dma.sv" ]; then
