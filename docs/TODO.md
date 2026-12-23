@@ -9,6 +9,68 @@
 3. **顺序正确**：事务 FIFO/seq 匹配、AXI 通道顺序、响应顺序（含多 outstanding/乱序策略）
    作为明确验证项；不依赖时间同步保证顺序。
 
+## 2026-12-23 · HDVP-AXI 双向 AXI 接口路线图
+
+状态为设计提案。首个交付目标是让一个原生 AXI DUT 同时接受 QEMU CPU 的寄存器访问，并主动访问 QEMU RAM 和获准的 MMIO。接入第二个 DUT 时只改地址配置和 SV 连线，复用同一套 QEMU 代理、DPI 和协议检查器。
+
+### 接口边界与现有实现
+
+端口方向以拟议的 `qemu_soc` 为准。QEMU 负责系统地址空间和事务语义，SV BFM 负责 AXI 信号与时钟。保留 vCPU 执行核心，建模精度从 SV 握手开始。普通 CPU 访存无法推断真实 CPU 的缓存、突发、乱序或逐周期时序。
+
+```text
+QEMU CPU → 代理窗口 → 正向队列 → M_AXI → SV 互连 → CSR / 本地 SRAM
+QEMU RAM / MMIO ← AddressSpace ← 反向队列 ← S_AXI ← RTL DMA Master
+QEMU GIC ← IRQ 桥 ← DUT 完成或错误中断
+```
+
+| 路径 | 已有基础 | 首版补齐 |
+|---|---|---|
+| M_AXI | [QEMU 补丁](../patches/qemu.patch) 中 axi_proxy_xfer 发送窗口偏移，[dpi_bridge.sv](../sim/sv/dpi_bridge.sv) 驱动单拍 | 明确偏移与系统地址转换，复用现有 Master Driver |
+| S_AXI | [反向访问](reverse-access.md) 已能访问 RAM 和 PL011，DPI 调用会阻塞仿真线程 | 新增通用 AXI Slave BFM 和非阻塞提交、轮询接口 |
+| 快速 RAM | [axi_slave_ddr](../sim/sv/axi_slave_ddr.sv) 和 [TL-UL 响应器](../sim/sv/tlul_mem_shared.sv) 已支持共享 RAM | 保留旧配置默认行为，新接口先用事务路径建立正确性基线 |
+| 竞争验证 | [P0-H](hybrid-memory-todo.md) 让 CPU 和 DMA 竞争同一 SV 存储 | 共用地址表和检查器。双向端口连通本身不能证明双主端发生竞争 |
+
+**先做 AXI-01、02、06。** 先冻结接口和地址契约，再验证 ABI v3 在单笔反向请求等待时仍能推进 SV 时钟及正向响应。并行复用 P0-H 的 H01–H04。保留现有 Register Bank、OpenTitan DMA + SRAM 和 TL-UL 路径作为回归对照。
+
+### P0 · ABI v3 单拍双向闭环
+
+- [ ] **AXI-01 接口契约**。编写 docs/bidirectional-axi.md，定义端口角色、读写时序、超时、复位、错误映射和能力协商。首版 1 个 M_AXI、1 个 S_AXI，各方向最多一笔在途，允许方向间重叠。沿用 [ABI v3](../shared/bridge_abi.h)，反向启用才占槽 7，双端能力不匹配须拒绝启动。
+- [ ] **AXI-02 地址表**。以平台配置统一生成 C、SV、guest、DTSI 和可读地址表，校验实际 QEMU virt 布局。首版沿用代理区间 [0x0E000000, 0x0E010000)，默认向 SV 发送偏移，可选在 BFM 加回基址。反向使用系统物理地址。拒绝重叠、溢出、跨区和回访任意代理窗口。P0-H 子窗口仍属提案。
+- [ ] **AXI-03 总线参数**。保留 [axi_if](../sim/sv/axi_if.sv) 的 32 位地址、64 位数据、4 位 ID 兼容配置，增加 64 位地址配置。贯通 item、virtual interface、driver、monitor、scoreboard。测试 4 GiB 上下边界，窄端口拒绝越界，禁止截断或镜像。
+- [ ] **AXI-04 正向 Master**。封装 qemu_axi_master，复用现有驱动。ABI 的 len=1 对应 AxLEN=0，字节数转换为 AxSIZE。覆盖 1/2/4/8 字节对齐读写、非零 lane、读回右对齐、错误透传及背压。不得合并相邻 CPU 寄存器操作。
+- [ ] **AXI-05 反向 Slave**。封装 qemu_axi_slave。分别缓存 AW 和 W，支持 W 先到，仲裁 AR 与写请求，保留原 ID。B/R 遇背压保持稳定。仅接受对齐单拍，按地址与 AxSIZE 转换字节通道。对不支持的 burst 按协议收完写数据后回一次 B，读返回规定拍数及 RLAST，验证随后合法访问可继续。
+- [ ] **AXI-06 异步 DPI**。将反向请求拆成 try_submit、poll_response 和状态查询。单一队列所有者管理 seq。忙时返回未接收，禁止重复发布，禁止在 DPI 内等待或休眠。保留阻塞 API 兼容旧用例，同槽禁止两种调用者并用。延迟响应时检查仿真时钟、IRQ 和正向事务继续推进。
+- [ ] **AXI-07 事务后端**。复用 reverse_tick 和 address_space_rw。先验证小端 RAM，再验证允许的 PL011 寄存器。非零写掩码首版仅允许完整覆盖目标宽度，零掩码不产生写副作用。禁止对 MMIO 做隐式拆分、读改写、合并或超时重试。校验访问次数和实际宽度。
+- [ ] **AXI-08 权限与错误**。QEMU 端按窗口校验整个访问范围、方向和宽度，反向 MMIO 默认关闭，显式放行。未映射或禁止访问返回 DECERR，设备失败或不支持的传输返回 SLVERR，保留旧接口错误码兼容表。传输超时或序号失配使会话失效，隔离迟到响应。
+- [ ] **AXI-09 并发与复位**。保留正向等待释放 BQL、主循环独立服务反向请求的机制。定向测试 CPU 写 START 后暂缓 B，DUT 先反向读取描述符，再完成 B。覆盖 CPU 暂停、多核竞争、队列满、慢响应、在途复位和对端退出。分别记录宿主超时和 SV 周期，检查无死锁、无重复提交、无跨会话响应。
+- [ ] **AXI-10 统一组件**。新增 qemu_soc.sv，暴露 M_AXI、S_AXI、IRQ、时钟和复位。分离事务与 UVM 配置，提供独立 SV 和 UVM 接线示例。首版沿用单 IRQ，明确定义复位期间停止接收和在途事务处置规则。
+- [ ] **AXI-11 第三个参考 DUT**。新增 examples/bidirectional_axi，使用最小原生 AXI DMA。先跑裸机，再接 Linux。CPU 写 DDR 描述符并配置 CSR，DMA 读 DDR 到本地 SRAM，CPU 经 M_AXI 校验，DMA 写回 DDR 后触发 IRQ，软件校验完成状态。另设独立 MMIO 读写测试，避免把 RAM 通过当作设备访问通过。
+
+### P1 · 扩展与性能
+
+- [ ] **AXI-12 ABI v4**。基于 P0 实测瓶颈决定启用时机。独立双向请求和响应队列，定义版本协商、端序、内存序、信用、重启代次、IRQ 与同步事件。保留 v3 回归。
+- [ ] **AXI-13 Burst**。定义 payload 池及回收时机，先支持 RAM INCR，再评估 FIXED、WRAP。逐拍验证 WSTRB、WLAST、RLAST、4 KiB 边界和中途错误。MMIO 默认保持单拍。
+- [ ] **AXI-14 多在途**。独立管理 seq、AXI ID、requester_id 与端口号。按 AXI 规则保证同 ID 顺序，覆盖跨 ID 乱序、队列耗尽及复位排空。
+- [ ] **AXI-15 直接 RAM 后端**。仅显式授权的共享 RAM 可直访，MMIO 始终走事务路径。按 H02 定义 CPU/DMA 所有权、屏障、取消排空和复用条件，禁止静默旁路权限检查。
+- [ ] **AXI-16 差分验证**。两种后端使用相同种子、数据、地址和同步点，比较字节内容、错误码、IRQ 和完成顺序。未同步竞争单独诊断，不能据此认定原子性。
+- [ ] **AXI-17 多端口**。引入端口级路由与公平仲裁，覆盖相同 ID、响应归属和慢端口隔离。复用 H05–H09 的双主端竞争验证。
+- [ ] **AXI-18 实例隔离**。提前与 H01 合并执行，作为并行回归前置项。独立 bridge、RAM、日志和 socket 路径。验证同名冲突拒绝、异常退出及另一实例数据不受影响。
+- [ ] **AXI-19 IRQ/GPIO**。配置 SPI 映射、电平和边沿语义，验证屏蔽、重复触发、清除及复位。
+- [ ] **AXI-20 时间和性能**。与 H04 共用工作量，记录吞吐、延迟分位数、队列水位、SV 周期和宿主 CPU 时间。分别比较异步前后、两种后端及同步模式。
+
+### P2 · 独立评估
+
+- [ ] **AXI-21** 设备 DMA AddressSpace、StreamID、IOMMU/SMMU 与权限故障。当前系统物理地址访问不提供这些能力。
+- [ ] **AXI-22** 分别评估 Exclusive、Atomic 和缓存一致性所需的模型与验证边界。未实现能力显式拒绝。
+- [ ] **AXI-23** 评估独立 AXI4-Stream 接口，定义流量控制、包边界和数据校验。
+
+### P0 签收条件
+
+1. 记录配置、源码及子模块版本、命令、随机种子、超时和逐例结果。用独立字节级参考模型核对数据，以握手和提交计数证明无丢失、重复及意外旁路。
+2. 正向 CSR/SRAM、反向 RAM/MMIO、嵌套访问、拒绝访问、背压和复位均有可复现用例。波形或事件序列须证明反向请求在正向响应前完成。
+3. 关闭新功能后原有桥接、DMA、路由、SRAM 和 Linux 回归保持通过。分别记录 Verilator 与 VCS/UVM 结果，缺少工具或许可证时标记 BLOCKED。现有 make check 仅覆盖主机基础检查。
+4. 更新系统导览、配置示例和接入指南。P0-H 双主端仲裁、ABI v4 和性能优化各自独立验收。
+
 ## 2026-12-22 访存模型优化提案
 
 详见 [P0-H 混合访存模型 TODO](hybrid-memory-todo.md)。先验证实例隔离和 SRAM 竞争，再用现有代理窗口接入双主端 AXI。保留默认共享 DDR 和 P0-F 反向访问。
