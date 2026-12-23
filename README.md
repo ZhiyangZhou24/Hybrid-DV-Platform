@@ -50,7 +50,7 @@ scripts/verify-workspace.sh              # 工作空间、ABI、QEMU patch/submo
 scripts/verify-workspace.sh --full       # 另跑 L0/validator/DMA-QEMU/Linux-default（唯一证据目录）
 ```
 
-新证据只写入 `$HDVP_WORKSPACE_ROOT/evidence/regression/<唯一目录>`，不覆盖既有证据；旧 UVM 工作空间、历史 final4/5/6 证据和封存 Manifest 保持只读。当前迁移分支为 `migration/hdvp-workspace-bringup`，开发约定、PI 切换/回滚和环境隔离规则见 [docs/hdvp-workspace-guide.md](docs/hdvp-workspace-guide.md)。
+新证据只写入 `$HDVP_WORKSPACE_ROOT/evidence/regression/<唯一目录>`，不覆盖既有证据；旧 UVM 工作空间、历史 final4/5/6 证据和封存 Manifest 只作参考基线，**仅按使用约定只读，不修改其文件系统权限**（不是强制只读隔离，禁止写入）。当前迁移分支为 `migration/hdvp-workspace-bringup`，开发约定、PI 切换/回滚和环境隔离规则见 [docs/hdvp-workspace-guide.md](docs/hdvp-workspace-guide.md)。
 
 ## 文档索引
 

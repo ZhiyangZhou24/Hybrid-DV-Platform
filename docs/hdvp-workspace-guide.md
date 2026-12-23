@@ -96,7 +96,7 @@ VCS/UVM 入口（有 VCS 与 UVM 的机器）：`make -C sim dpi-proto-check`、
 - 不在 `main` 直接开发；不 force push；本阶段仅本地提交。
 - 新证据写入 `$HDVP_WORKSPACE_ROOT/evidence/regression/hdvp-bringup-<日期>-<唯一>/`，不覆盖历史证据。
 - 大型二进制、工具链、Linux 构建、VCS 输出、私有配置和回归日志不提交 Git（见 `.gitignore`）。
-- 旧工作空间 `/data/zhiyang/uvm` 及旧证据只读保留，不删除/移动/重命名。
+- 旧工作空间 `/data/zhiyang/uvm` 及旧证据按使用约定只读保留，不删除/移动/重命名；**不修改其文件系统权限**。旧树旧文件仍归原用户所有，操作系统仍允许写；所谓“只读”是使用约定，**不是强制只读隔离**。
 
 ## 6. PI 入口与回滚
 
@@ -109,4 +109,4 @@ scripts/pi-rollback.sh --dry-run
 scripts/pi-rollback.sh --manifest "$HDVP_WORKSPACE_ROOT/archive/pi-switch-<ts>-<pid>"
 ```
 
-切换后 `$HOME/uvm-cosim/{workspace,build,pi}` 指向新仓库/新构建根，`legacy-*` 链接保留旧工程只读访问；用户改过的链接不会被覆盖或删除。`PROJECT.md`、`pi-context.env` 记录当前开发上下文与工作目录约定。
+切换后 `$HOME/uvm-cosim/{workspace,build,pi}` 指向新仓库/新构建根，`legacy-*` 链接保留旧工程参考访问。`legacy-*` 的只读语义仅为**使用约定**：脚本不修改旧工作空间权限，也不创建强制只读视图，因此通过 legacy 链接写入仍可能修改旧树，严禁写入。用户改过或未经可信清单验证的 PI 文档/链接不会被覆盖或删除；`PROJECT.md`、`pi-context.env` 记录当前开发上下文与工作目录约定。

@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # Switch the PI working entry (/home/<user>/uvm-cosim by default) to the
 # Hybrid-DV-Platform repository while preserving legacy access and rollback.
-# Only symlinks matching the recorded legacy targets (or absent entries) are
-# modified; regular files and user-modified symlinks are never overwritten.
+#
+# Ownership rules (HDVP-R1-01/R1-02/R1-03):
+# - Only symlinks that resolve to the configured legacy targets (or absent
+#   entries) are replaced. Relative link targets are resolved against the
+#   directory containing the link, never against the caller's current cwd.
+# - Existing regular files, directories, broken symlinks and unknown symlinks
+#   are refused before any write. Existing PROJECT.md/pi-context.env files or
+#   symlinks are never claimed by title and never overwritten.
+# - legacy-* links are a usage-convention reference only; filesystem
+#   permissions of the old tree are not changed or enforced read-only.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
@@ -45,13 +53,37 @@ done
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 [ -n "$PI_DIR" ] || die "PI_DIR is empty (HOME unset?); pass --pi-dir"
-[ -d "$PI_DIR" ] || die "PI directory does not exist: $PI_DIR"
-[ -d "$NEW_WORKSPACE_TARGET" ] || die "new workspace target does not exist: $NEW_WORKSPACE_TARGET"
-[ -d "$NEW_BUILD_TARGET" ] || die "new build target does not exist: $NEW_BUILD_TARGET"
-[ -d "$NEW_PI_TARGET" ] || die "new pi target does not exist: $NEW_PI_TARGET"
+[ -d "$PI_DIR" ] && [ ! -L "$PI_DIR" ] || die "PI directory does not exist or is a symlink: $PI_DIR"
+PI_DIR="$(cd "$PI_DIR" && pwd -P)"
 
-phys() { readlink -f "$1" 2>/dev/null || printf '%s' "$1"; }
-expected_legacy() {
+canonical_dir() { # existing directory -> physical path
+  local p="$1"
+  [ -d "$p" ] || return 1
+  ( cd "$p" && pwd -P )
+}
+NEW_WORKSPACE_TARGET="$(canonical_dir "$NEW_WORKSPACE_TARGET")" || die "new workspace target does not exist/not directory: $NEW_WORKSPACE_TARGET"
+NEW_BUILD_TARGET="$(canonical_dir "$NEW_BUILD_TARGET")" || die "new build target does not exist/not directory: $NEW_BUILD_TARGET"
+NEW_PI_TARGET="$(canonical_dir "$NEW_PI_TARGET")" || die "new pi target does not exist/not directory: $NEW_PI_TARGET"
+
+# Resolve a symlink target against the link's own physical directory, not the
+# current working directory. Returns non-zero for non-symlinks, dangling
+# links, or targets that do not exist.
+resolved_link_target() { # link_path
+  local p="$1" raw base cand resolved
+  [ -L "$p" ] || return 1
+  raw="$(readlink -- "$p")" || return 1
+  [ -n "$raw" ] || return 1
+  base="$(cd "$(dirname "$p")" && pwd -P)" || return 1
+  case "$raw" in
+    /*) cand="$raw" ;;
+    *)  cand="$base/$raw" ;;
+  esac
+  resolved="$(readlink -f -- "$cand" 2>/dev/null || true)"
+  [ -n "$resolved" ] && [ -e "$resolved" ] || return 1
+  printf '%s\n' "$resolved"
+}
+
+expected_legacy_raw() {
   case "$1" in
     workspace) printf '%s' "$OLD_WORKSPACE_TARGET" ;;
     build) printf '%s' "$OLD_BUILD_TARGET" ;;
@@ -59,65 +91,74 @@ expected_legacy() {
     *) printf '' ;;
   esac
 }
-matches_legacy() { # raw expected
-  local raw="$1" want="$2"
-  [ -n "$want" ] || return 1
-  [ "$raw" = "$want" ] && return 0
-  [ "$(phys "$raw")" = "$(phys "$want")" ] && return 0
-  return 1
+new_target_for() {
+  case "$1" in
+    workspace) printf '%s' "$NEW_WORKSPACE_TARGET" ;;
+    build) printf '%s' "$NEW_BUILD_TARGET" ;;
+    pi) printf '%s' "$NEW_PI_TARGET" ;;
+  esac
 }
 
-# Preflight: refuse any unknown file/link before creating anything.
+# Canonical expected legacy targets (must be existing directories when set).
+declare -A OLD_EXPECTED_PHYS=()
+for name in workspace build pi; do
+  want="$(expected_legacy_raw "$name")"
+  if [ -n "$want" ]; then
+    want_phys="$(canonical_dir "$want")" || die "configured legacy target for $name is missing/not directory: $want"
+    OLD_EXPECTED_PHYS["$name"]="$want_phys"
+  else
+    OLD_EXPECTED_PHYS["$name"]=""
+  fi
+done
+
+# Preflight core entries: only absent entries or symlinks whose physical
+# target is exactly the configured legacy directory are accepted.
 declare -A PRE_EXISTED PRE_RAW PRE_PHYS
 for name in workspace build pi; do
   p="$PI_DIR/$name"
-  want_old="$(expected_legacy "$name")"
+  new_phys="$(new_target_for "$name")"
   if [ -L "$p" ]; then
-    raw="$(readlink "$p")"
-    if matches_legacy "$raw" "$want_old"; then
-      :
-    elif [ "$(phys "$raw")" = "$(phys "$NEW_WORKSPACE_TARGET")" ] || \
-         { [ "$name" = build ] && [ "$(phys "$raw")" = "$(phys "$NEW_BUILD_TARGET")" ]; }; then
+    raw="$(readlink -- "$p")"
+    phys="$(resolved_link_target "$p")" || die "refusing broken/dangling PI link: $p -> $raw"
+    if [ -n "${OLD_EXPECTED_PHYS[$name]}" ] && [ "$phys" = "${OLD_EXPECTED_PHYS[$name]}" ]; then
+      PRE_EXISTED["$name"]=1; PRE_RAW["$name"]="$raw"; PRE_PHYS["$name"]="$phys"
+    elif [ "$phys" = "$new_phys" ]; then
       die "PI entry $p already points to the new workspace; use scripts/pi-rollback.sh to undo"
     else
-      die "refusing to overwrite unknown/modified PI link: $p -> $raw (expected legacy target: ${want_old:-<not configured>})"
+      die "refusing to overwrite unknown/modified PI link: $p -> $raw (resolved: $phys; expected legacy target: ${OLD_EXPECTED_PHYS[$name]:-<not configured>})"
     fi
-    PRE_EXISTED["$name"]=1; PRE_RAW["$name"]="$raw"; PRE_PHYS["$name"]="$(phys "$raw")"
-    [ -e "$p" ] || die "existing legacy PI link target is missing/dangling: $p -> $raw"
   elif [ -e "$p" ]; then
     die "refusing to overwrite non-symlink PI entry: $p"
   else
     PRE_EXISTED["$name"]=0; PRE_RAW["$name"]=""; PRE_PHYS["$name"]=""
   fi
 done
-for name in legacy-workspace legacy-build legacy-pi; do
-  p="$PI_DIR/$name"
+
+# Preflight pre-existing legacy-* links using the same link-relative
+# resolution rules. A valid pre-existing legacy link is external and is not
+# claimed or modified; unknown/broken links are refused.
+for legacy_name in legacy-workspace legacy-build legacy-pi; do
+  core="${legacy_name#legacy-}"
+  p="$PI_DIR/$legacy_name"
   if [ -L "$p" ]; then
-    raw="$(readlink "$p")"
-    case "$name" in
-      legacy-workspace) want="${PRE_RAW[workspace]}" ;;
-      legacy-build) want="${PRE_RAW[build]}" ;;
-      legacy-pi) want="${PRE_RAW[pi]}" ;;
-    esac
-    # If the core entry was absent, a pre-existing legacy link is unknown.
-    if [ -n "$want" ] && matches_legacy "$raw" "$want"; then
+    raw="$(readlink -- "$p")"
+    phys="$(resolved_link_target "$p")" || die "refusing broken/dangling legacy PI link: $p -> $raw"
+    if [ "${PRE_EXISTED[$core]}" = 1 ] && [ "$phys" = "${PRE_PHYS[$core]}" ]; then
       :
     else
-      die "refusing to overwrite unknown pre-existing legacy link: $p -> $raw"
+      die "refusing to overwrite unknown pre-existing legacy link: $p -> $raw (resolved: $phys)"
     fi
   elif [ -e "$p" ]; then
     die "refusing to overwrite non-symlink path: $p"
   fi
 done
+
+# Existing PI docs are never claimed by title; require an explicit rollback /
+# removal before a switch can install generated docs.
 for doc in PROJECT.md pi-context.env; do
   p="$PI_DIR/$doc"
   if [ -e "$p" ] || [ -L "$p" ]; then
-    [ -f "$p" ] || die "refusing to overwrite non-file PI doc: $p"
-    if [ "$doc" = PROJECT.md ]; then
-      grep -q '^# Hybrid-DV-Platform PI Project' "$p" || die "refusing to overwrite unknown PROJECT.md: $p"
-    else
-      grep -q '^# Hybrid-DV-Platform PI context' "$p" || die "refusing to overwrite unknown pi-context.env: $p"
-    fi
+    die "refusing to overwrite existing PI doc without trusted manifest ownership: $p (title is not ownership proof; remove/rollback first)"
   fi
 done
 
@@ -128,19 +169,15 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "pi_dir=$PI_DIR"
   echo "would create archive=$archive_dir"
   for name in workspace build pi; do
-    echo "core $name: existed=${PRE_EXISTED[$name]} old=${PRE_RAW[$name]:-<absent>} new=$(case $name in build) echo "$NEW_BUILD_TARGET";; pi) echo "$NEW_PI_TARGET";; *) echo "$NEW_WORKSPACE_TARGET";; esac)"
+    echo "core $name: existed=${PRE_EXISTED[$name]} old=${PRE_RAW[$name]:-<absent>} old_phys=${PRE_PHYS[$name]:-<none>} new=$(new_target_for "$name")"
   done
   for name in legacy-workspace legacy-build legacy-pi; do
-    case "$name" in
-      legacy-workspace) core=workspace ;;
-      legacy-build) core=build ;;
-      legacy-pi) core=pi ;;
-    esac
+    core="${name#legacy-}"
     if [ "${PRE_EXISTED[$core]}" = 1 ] && [ ! -e "$PI_DIR/$name" ] && [ ! -L "$PI_DIR/$name" ]; then
       echo "would create legacy link $name -> ${PRE_RAW[$core]}"
     fi
   done
-  echo "would install PROJECT.md and pi-context.env"
+  echo "would install PROJECT.md and pi-context.env (existing docs refused)"
   exit 0
 fi
 
@@ -172,8 +209,9 @@ create_legacy_if_needed() {
   if [ -L "$lp" ]; then
     return 0
   fi
-  ln -s "${PRE_RAW[$core]}" "$lp"
-  POST_RAW["$legacy"]="$(readlink "$lp")"
+  [ ! -e "$lp" ] || die "refusing to overwrite non-symlink legacy path: $lp"
+  ln -s -- "${PRE_RAW[$core]}" "$lp"
+  POST_RAW["$legacy"]="$(readlink -- "$lp")"
   KIND["$legacy"]="owned-legacy"
 }
 create_legacy_if_needed workspace legacy-workspace
@@ -182,11 +220,11 @@ create_legacy_if_needed pi legacy-pi
 
 switch_link() { # name target
   local name="$1" target="$2"
-  local p="$PI_DIR/$name" tmp="$PI_DIR/.${name}.hdvp-tmp.$$"
-  rm -f "$tmp"
-  ln -s "$target" "$tmp"
-  mv -Tf "$tmp" "$p"
-  POST_RAW["$name"]="$(readlink "$p")"
+  local p="$PI_DIR/$name" tmp
+  tmp="$PI_DIR/.${name}.hdvp-tmp.$$.$RANDOM"
+  ln -s -- "$target" "$tmp"
+  mv -Tf -- "$tmp" "$p"
+  POST_RAW["$name"]="$(readlink -- "$p")"
   KIND["$name"]="owned-core"
 }
 switch_link workspace "$NEW_WORKSPACE_TARGET"
@@ -195,13 +233,15 @@ switch_link pi "$NEW_PI_TARGET"
 
 branch="$(git -C "$HDVP_REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 head="$(git -C "$HDVP_REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
-tmpdoc="$PI_DIR/.PROJECT.md.hdvp-tmp.$$"
+tmpdoc="$PI_DIR/.PROJECT.md.hdvp-tmp.$$.$RANDOM"
 cat > "$tmpdoc" <<EOF
 # Hybrid-DV-Platform PI Project
 
 This PI working directory is switched to the Hybrid-DV-Platform Git repository.
 Only \`workspace\`, \`build\` and \`pi\` are managed by \`scripts/pi-switch.sh\`;
-\`legacy-*\` links provide read-only access to the preserved legacy workspace.
+\`legacy-*\` links provide access to the preserved legacy workspace for
+reference only. That read-only access is a usage convention, not filesystem-enforced isolation:
+permissions of the old tree are unchanged and writing through a legacy link would still modify it. Do not write there.
 All future source development must happen in the new Git repository.
 
 - Active repository: \`$NEW_PI_TARGET\`
@@ -209,20 +249,20 @@ All future source development must happen in the new Git repository.
 - Active branch: \`$branch\` (HEAD \`$head\`)
 - Environment: \`source "$HDVP_REPO_ROOT/env.sh"\` from any directory
 - Project guide: \`$HDVP_REPO_ROOT/docs/hdvp-workspace-guide.md\`
-- Legacy workspace (read-only archive): \`${PRE_PHYS[workspace]:-<not present>}\`
-- Legacy handoff root: \`${PRE_PHYS[pi]:-<not present>}\`
+- Legacy workspace (reference-only access by convention; permissions unchanged): \`${PRE_PHYS[workspace]:-<not present>}\`
+- Legacy handoff root (reference-only access by convention; permissions unchanged): \`${PRE_PHYS[pi]:-<not present>}\`
 - Switch manifest: \`$archive_dir\`
 
 ## Development rules
 
-1. Do not edit or build the legacy workspace; it is a read-only historical baseline.
+1. Do not write to or build the legacy workspace. Legacy links are reference-only by convention; their permissions are not changed and are not enforced read-only.
 2. Do not add a second independent source tree; use \`hdvp_repo_root\` above.
 3. Source the new \`env.sh\` in a clean shell; do not source the old UVM \`env.sh\`.
 4. Keep generated binaries/toolchains/evidence out of Git; use \`$HDVP_WORKSPACE_ROOT/evidence/regression/<unique>\` for new evidence.
 5. Rollback: \`$HDVP_REPO_ROOT/scripts/pi-rollback.sh --manifest "$archive_dir"\`.
 EOF
-mv -Tf "$tmpdoc" "$PI_DIR/PROJECT.md"
-tmpctx="$PI_DIR/.pi-context.env.hdvp-tmp.$$"
+mv -Tf -- "$tmpdoc" "$PI_DIR/PROJECT.md"
+tmpctx="$PI_DIR/.pi-context.env.hdvp-tmp.$$.$RANDOM"
 cat > "$tmpctx" <<EOF
 # Hybrid-DV-Platform PI context (generated by scripts/pi-switch.sh)
 export HDVP_REPO_ROOT="$HDVP_REPO_ROOT"
@@ -231,7 +271,7 @@ export HDVP_ENV_SH="$HDVP_REPO_ROOT/env.sh"
 export HDVP_PROJECT_MD="$PI_DIR/PROJECT.md"
 export HDVP_SWITCH_MANIFEST="$archive_dir"
 EOF
-mv -Tf "$tmpctx" "$PI_DIR/pi-context.env"
+mv -Tf -- "$tmpctx" "$PI_DIR/pi-context.env"
 POST_RAW["PROJECT.md"]="$PI_DIR/PROJECT.md"; KIND["PROJECT.md"]="owned-doc"
 POST_RAW["pi-context.env"]="$PI_DIR/pi-context.env"; KIND["pi-context.env"]="owned-doc"
 
@@ -246,5 +286,5 @@ POST_RAW["pi-context.env"]="$PI_DIR/pi-context.env"; KIND["pi-context.env"]="own
 echo "PI switch complete: $archive_dir"
 for name in workspace build pi legacy-workspace legacy-build legacy-pi; do
   [ -e "$PI_DIR/$name" ] || [ -L "$PI_DIR/$name" ] || continue
-  echo "  $name -> $(readlink "$PI_DIR/$name" 2>/dev/null || echo '<not-symlink>')"
+  echo "  $name -> $(readlink -- "$PI_DIR/$name" 2>/dev/null || echo '<not-symlink>')"
 done

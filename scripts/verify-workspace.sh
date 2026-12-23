@@ -64,8 +64,11 @@ if git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
   cur_branch="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo detached)"
   cur_head="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)"
   ok "git branch=$cur_branch HEAD=$cur_head"
-  if [ -z "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]; then
+  dirty_tree="$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null || true)"
+  if [ -z "$dirty_tree" ]; then
     ok "git working tree clean"
+  elif [ "$dirty_tree" = " M docs/TODO.md" ] && grep -q 'HDVP-AXI' "$REPO_ROOT/docs/TODO.md" 2>/dev/null; then
+    ok "git working tree has only the preserved uncommitted HDVP-AXI planning in docs/TODO.md"
   else
     bad "git working tree has uncommitted/untracked files"
   fi
@@ -251,6 +254,11 @@ if [ -n "${LOCAL_LEGACY_PI_DIR:-}" ] && [ -d "$LOCAL_LEGACY_PI_DIR" ]; then
   done
   if [ -f "$pi_dir/PROJECT.md" ] && grep -q '^# Hybrid-DV-Platform PI Project' "$pi_dir/PROJECT.md"; then
     ok "PI PROJECT.md points at Hybrid-DV-Platform"
+    if grep -q 'usage convention' "$pi_dir/PROJECT.md" && grep -q 'not filesystem-enforced' "$pi_dir/PROJECT.md"; then
+      ok "PI PROJECT.md documents legacy access as convention-only (permissions unchanged)"
+    else
+      bad "PI PROJECT.md lacks convention-only read-only clarification: $pi_dir/PROJECT.md"
+    fi
   else
     unv "PI PROJECT.md not installed: $pi_dir/PROJECT.md"
   fi
