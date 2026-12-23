@@ -42,49 +42,52 @@ module ddr_tb;
 
   /* ---------------- AXI master BFM tasks ---------------- */
 
+  // Portable synchronous BFM: drive on negedge with blocking assignments,
+  // sample handshake on posedge, and release valid/ready on the following
+  // negedge.  This avoids nonblocking assignments inside tasks called from
+  // initial blocks (Verilator INITIALDLY converts those to blocking and can
+  // otherwise race the DUT's posedge sampling of single-cycle B/R responses).
   task automatic aw_send(input logic [3:0] id, input logic [31:0] addr,
                          input logic [7:0] len, input logic [2:0] size,
                          input logic [1:0] burst);
     bit done;
-    @(posedge aclk);
-    m_axi.awid    <= id;
-    m_axi.awaddr  <= addr;
-    m_axi.awlen   <= len;
-    m_axi.awsize  <= size;
-    m_axi.awburst <= burst;
-    m_axi.awvalid <= 1'b1;
+    @(negedge aclk);
+    m_axi.awid    = id;
+    m_axi.awaddr  = addr;
+    m_axi.awlen   = len;
+    m_axi.awsize  = size;
+    m_axi.awburst = burst;
+    m_axi.awvalid = 1'b1;
     done = 0;
     while (!done) begin
       @(posedge aclk);
-      if (m_axi.awvalid && m_axi.awready) begin
-        done = 1;
-        m_axi.awvalid <= 1'b0;
-      end
+      if (m_axi.awvalid && m_axi.awready) done = 1;
     end
+    @(negedge aclk);
+    m_axi.awvalid = 1'b0;
   endtask
 
   task automatic w_send(input logic [63:0] data, input logic [7:0] strb,
                         input logic last);
     bit done;
-    @(posedge aclk);
-    m_axi.wdata  <= data;
-    m_axi.wstrb  <= strb;
-    m_axi.wlast  <= last;
-    m_axi.wvalid <= 1'b1;
+    @(negedge aclk);
+    m_axi.wdata  = data;
+    m_axi.wstrb  = strb;
+    m_axi.wlast  = last;
+    m_axi.wvalid = 1'b1;
     done = 0;
     while (!done) begin
       @(posedge aclk);
-      if (m_axi.wvalid && m_axi.wready) begin
-        done = 1;
-        m_axi.wvalid <= 1'b0;
-      end
+      if (m_axi.wvalid && m_axi.wready) done = 1;
     end
+    @(negedge aclk);
+    m_axi.wvalid = 1'b0;
   endtask
 
   task automatic b_recv(output logic [3:0] id, output logic [1:0] resp);
     bit done;
-    @(posedge aclk);
-    m_axi.bready <= 1'b1;
+    @(negedge aclk);
+    m_axi.bready = 1'b1;
     done = 0;
     while (!done) begin
       @(posedge aclk);
@@ -92,37 +95,37 @@ module ddr_tb;
         id   = m_axi.bid;
         resp = m_axi.bresp;
         done = 1;
-        m_axi.bready <= 1'b0;
       end
     end
+    @(negedge aclk);
+    m_axi.bready = 1'b0;
   endtask
 
   task automatic ar_send(input logic [3:0] id, input logic [31:0] addr,
                          input logic [7:0] len, input logic [2:0] size,
                          input logic [1:0] burst);
     bit done;
-    @(posedge aclk);
-    m_axi.arid    <= id;
-    m_axi.araddr  <= addr;
-    m_axi.arlen   <= len;
-    m_axi.arsize  <= size;
-    m_axi.arburst <= burst;
-    m_axi.arvalid <= 1'b1;
+    @(negedge aclk);
+    m_axi.arid    = id;
+    m_axi.araddr  = addr;
+    m_axi.arlen   = len;
+    m_axi.arsize  = size;
+    m_axi.arburst = burst;
+    m_axi.arvalid = 1'b1;
     done = 0;
     while (!done) begin
       @(posedge aclk);
-      if (m_axi.arvalid && m_axi.arready) begin
-        done = 1;
-        m_axi.arvalid <= 1'b0;
-      end
+      if (m_axi.arvalid && m_axi.arready) done = 1;
     end
+    @(negedge aclk);
+    m_axi.arvalid = 1'b0;
   endtask
 
   task automatic r_recv(output logic [3:0] id, output logic [63:0] data,
                         output logic [1:0] resp, output logic last);
     bit done;
-    @(posedge aclk);
-    m_axi.rready <= 1'b1;
+    @(negedge aclk);
+    m_axi.rready = 1'b1;
     done = 0;
     while (!done) begin
       @(posedge aclk);
@@ -132,9 +135,10 @@ module ddr_tb;
         resp = m_axi.rresp;
         last = m_axi.rlast;
         done = 1;
-        m_axi.rready <= 1'b0;
       end
     end
+    @(negedge aclk);
+    m_axi.rready = 1'b0;
   endtask
 
   /* ---------------- helper functions ---------------- */
