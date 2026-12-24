@@ -11,7 +11,7 @@
 
 ## 2026-12-23 · HDVP-AXI 双向 AXI 接口路线图
 
-状态：**Sprint 1（AXI-01、AXI-02、AXI-06）已于 2026-12-24 按独立复审 R3 验收并封存为 `hdvp-axi-sprint1`**；Sprint 2（AXI-03、AXI-04、AXI-05、AXI-07、AXI-08、AXI-09 等）正在 `feature/bidirectional-axi` 开发，以下未勾选项保持开放。首个交付目标是让一个原生 AXI DUT 同时接受 QEMU CPU 的寄存器访问，并主动访问 QEMU RAM 和获准的 MMIO。接入第二个 DUT 时只改地址配置和 SV 连线，复用同一套 QEMU 代理、DPI 和协议检查器。
+状态：**Sprint 1（AXI-01、AXI-02、AXI-06）已于 2026-12-24 按独立复审 R3 验收并封存为 `hdvp-axi-sprint1`**；**Sprint 2（AXI-03、AXI-04、AXI-05、AXI-07、AXI-08）已于 2026-12-24 按独立复审 R4 验收并封存为 `hdvp-axi-sprint2`**；AXI-09/10/11 及 Sprint 3/后续架构任务保持开放。首个交付目标是让一个原生 AXI DUT 同时接受 QEMU CPU 的寄存器访问，并主动访问 QEMU RAM 和获准的 MMIO。接入第二个 DUT 时只改地址配置和 SV 连线，复用同一套 QEMU 代理、DPI 和协议检查器。
 
 ### 接口边界与现有实现
 
@@ -36,12 +36,12 @@ QEMU GIC ← IRQ 桥 ← DUT 完成或错误中断
 
 - [x] **AXI-01 接口契约**（Sprint 1 首版已验收，tag `hdvp-axi-sprint1`；后续扩展仍开放）。编写 docs/bidirectional-axi.md，定义端口角色、读写时序、超时、复位、错误映射和能力协商。首版 1 个 M_AXI、1 个 S_AXI，各方向最多一笔在途，允许方向间重叠。沿用 [ABI v3](../shared/bridge_abi.h)，反向启用才占槽 7，双端能力不匹配须拒绝启动。AXI-03/04/05/07/08/09 的完整五通道 BFM、参数化与权限扩展仍按后续任务开放。
 - [x] **AXI-02 地址表**（Sprint 1 首版已验收，tag `hdvp-axi-sprint1`；后续扩展仍开放）。以平台配置统一生成 C、SV、guest、DTSI 和可读地址表，校验实际 QEMU virt 布局。首版沿用代理区间 [0x0E000000, 0x0E010000)，默认向 SV 发送偏移，可选在 BFM 加回基址。反向使用系统物理地址。拒绝重叠、溢出、跨区和回访任意代理窗口。PL011 反向 MMIO 默认关闭，显式授权与完整权限边界留待 AXI-07/08；P0-H 子窗口仍属提案。
-- [ ] **AXI-03 总线参数**。保留 [axi_if](../sim/sv/axi_if.sv) 的 32 位地址、64 位数据、4 位 ID 兼容配置，增加 64 位地址配置。贯通 item、virtual interface、driver、monitor、scoreboard。测试 4 GiB 上下边界，窄端口拒绝越界，禁止截断或镜像。
-- [ ] **AXI-04 正向 Master**。封装 qemu_axi_master，复用现有驱动。ABI 的 len=1 对应 AxLEN=0，字节数转换为 AxSIZE。覆盖 1/2/4/8 字节对齐读写、非零 lane、读回右对齐、错误透传及背压。不得合并相邻 CPU 寄存器操作。
-- [ ] **AXI-05 反向 Slave**。封装 qemu_axi_slave。分别缓存 AW 和 W，支持 W 先到，仲裁 AR 与写请求，保留原 ID。B/R 遇背压保持稳定。仅接受对齐单拍，按地址与 AxSIZE 转换字节通道。对不支持的 burst 按协议收完写数据后回一次 B，读返回规定拍数及 RLAST，验证随后合法访问可继续。
+- [x] **AXI-03 总线参数**（Sprint 2 已验收，tag `hdvp-axi-sprint2`；VCS/UVM 编译/DUT 集成 BLOCKED/未纳入本次验收）。保留 [axi_if](../sim/sv/axi_if.sv) 的 32 位地址、64 位数据、4 位 ID 兼容配置，增加 64 位地址配置。贯通 item、virtual interface、driver、monitor、scoreboard。测试 4 GiB 上下边界，窄端口拒绝越界，禁止截断或镜像。
+- [x] **AXI-04 正向 Master**（Sprint 2 已验收，tag `hdvp-axi-sprint2`；`qemu_axi_master` 独立 Verilator + 桥接 mock peer + 17 reset 场景通过；VCS/UVM 未验收）。封装 qemu_axi_master，复用现有驱动。ABI 的 len=1 对应 AxLEN=0，字节数转换为 AxSIZE。覆盖 1/2/4/8 字节对齐读写、非零 lane、读回右对齐、错误透传及背压。不得合并相邻 CPU 寄存器操作。
+- [x] **AXI-05 反向 Slave**（Sprint 2 已验收，tag `hdvp-axi-sprint2`；`qemu_axi_slave` 协议矩阵、随机与真实 QEMU 五通道闭环通过）。封装 qemu_axi_slave。分别缓存 AW 和 W，支持 W 先到，仲裁 AR 与写请求，保留原 ID。B/R 遇背压保持稳定。仅接受对齐单拍，按地址与 AxSIZE 转换字节通道。对不支持的 burst 按协议收完写数据后回一次 B，读返回规定拍数及 RLAST，验证随后合法访问可继续。
 - [x] **AXI-06 异步 DPI**（Sprint 1 首版已验收，tag `hdvp-axi-sprint1`）。将反向请求拆成 try_submit、poll_response 和状态查询。单一队列所有者管理 seq。忙时返回未接收，禁止重复发布，禁止在 DPI 内等待或休眠。保留阻塞 API 兼容旧用例，同槽禁止两种调用者并用。延迟响应时检查仿真时钟、IRQ 和正向事务继续推进。Sprint 2 通用 AXI Slave BFM 必须只使用非阻塞反向接口。
-- [ ] **AXI-07 事务后端**。复用 reverse_tick 和 address_space_rw。先验证小端 RAM，再验证允许的 PL011 寄存器。非零写掩码首版仅允许完整覆盖目标宽度，零掩码不产生写副作用。禁止对 MMIO 做隐式拆分、读改写、合并或超时重试。校验访问次数和实际宽度。
-- [ ] **AXI-08 权限与错误**。QEMU 端按窗口校验整个访问范围、方向和宽度，反向 MMIO 默认关闭，显式放行。未映射或禁止访问返回 DECERR，设备失败或不支持的传输返回 SLVERR，保留旧接口错误码兼容表。传输超时或序号失配使会话失效，隔离迟到响应。
+- [x] **AXI-07 事务后端**（Sprint 2 已验收，tag `hdvp-axi-sprint2`；MOCK/QEMU 后端通过；DIRECT_RAM 保留到 AXI-15）。复用 reverse_tick 和 address_space_rw。先验证小端 RAM，再验证允许的 PL011 寄存器。非零写掩码首版仅允许完整覆盖目标宽度，零掩码不产生写副作用。禁止对 MMIO 做隐式拆分、读改写、合并或超时重试。校验访问次数和实际宽度。
+- [x] **AXI-08 权限与错误**（Sprint 2 已验收，tag `hdvp-axi-sprint2`；策略与 QEMU 侧独立校验通过；完整权限/多端口扩展仍开放）。QEMU 端按窗口校验整个访问范围、方向和宽度，反向 MMIO 默认关闭，显式放行。未映射或禁止访问返回 DECERR，设备失败或不支持的传输返回 SLVERR，保留旧接口错误码兼容表。传输超时或序号失配使会话失效，隔离迟到响应。
 - [ ] **AXI-09 并发与复位**。保留正向等待释放 BQL、主循环独立服务反向请求的机制。定向测试 CPU 写 START 后暂缓 B，DUT 先反向读取描述符，再完成 B。覆盖 CPU 暂停、多核竞争、队列满、慢响应、在途复位和对端退出。分别记录宿主超时和 SV 周期，检查无死锁、无重复提交、无跨会话响应。
 - [ ] **AXI-10 统一组件**。新增 qemu_soc.sv，暴露 M_AXI、S_AXI、IRQ、时钟和复位。分离事务与 UVM 配置，提供独立 SV 和 UVM 接线示例。首版沿用单 IRQ，明确定义复位期间停止接收和在途事务处置规则。
 - [ ] **AXI-11 第三个参考 DUT**。新增 examples/bidirectional_axi，使用最小原生 AXI DMA。先跑裸机，再接 Linux。CPU 写 DDR 描述符并配置 CSR，DMA 读 DDR 到本地 SRAM，CPU 经 M_AXI 校验，DMA 写回 DDR 后触发 IRQ，软件校验完成状态。另设独立 MMIO 读写测试，避免把 RAM 通过当作设备访问通过。
@@ -63,6 +63,8 @@ QEMU GIC ← IRQ 桥 ← DUT 完成或错误中断
 - [ ] **AXI-21** 设备 DMA AddressSpace、StreamID、IOMMU/SMMU 与权限故障。当前系统物理地址访问不提供这些能力。
 - [ ] **AXI-22** 分别评估 Exclusive、Atomic 和缓存一致性所需的模型与验证边界。未实现能力显式拒绝。
 - [ ] **AXI-23** 评估独立 AXI4-Stream 接口，定义流量控制、包边界和数据校验。
+
+**Sprint 2 验收状态（2026-12-24）**：AXI-03/04/05/07/08 首版已按 Codex 独立复审 R4 通过并封存为 annotated tag `hdvp-axi-sprint2`；实现见 `docs/axi-interface.md`、`docs/axi-master.md`、`docs/axi-slave.md`、`docs/axi-backend.md`、`docs/axi-error-policy.md`、`docs/axi-verification-plan.md`，新增 `make axi-interface-check/axi-master-test/axi-slave-test/axi-backend-test/axi-bidir-test/axi-random-test/axi-sprint2-check`；真实 QEMU AXI2-BIDIR-001 五通道闭环、R4 新增跨 master_id/连续 abort/ID 耗尽回绕 17 场景通过；MMIO 默认关闭且 QEMU/SV 双侧 opt-in 仅允许白名单 PL011 UARTIBRD；R4 验收证据见 `/data/zhiyang/hybrid_dv_plat/evidence/regression/hdvp-axi-sprint2-r4-20261224-rwWKjf/`。VCS/UVM 与 AXI-09/10/11 未纳入本次验收，Sprint 3 继续推进 AXI-09/10/11。
 
 ### P0 签收条件
 
