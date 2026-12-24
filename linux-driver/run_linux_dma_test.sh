@@ -9,6 +9,9 @@ REPO_ROOT="$(cd "$HERE/.." && pwd -P)"
 # shellcheck source=../scripts/repo-env.sh
 source "$REPO_ROOT/scripts/repo-env.sh"
 hdvp_load_repo_env "$REPO_ROOT"
+# Refuse unsupported/invalid platform config before launching QEMU.
+python3 "$REPO_ROOT/scripts/qemu-platform-guard.py" \
+  --ram-base 0x40000000 --ram-size 0x10000000 >/dev/null
 LINUX_BUILD="${LINUX_BUILD:-$BUILD_ROOT/linux-release}"
 LINUX_TEST_DIR="${LINUX_TEST_DIR:-$BUILD_ROOT/initramfs}"
 KERNEL_IMAGE="${KERNEL_IMAGE:-$LINUX_BUILD/arch/arm64/boot/Image}"

@@ -19,7 +19,7 @@ class QuantumTests(unittest.TestCase):
             struct.pack_into("<6I", header, 0, 0x55564D42, 3, len(header), 8, 1, caps)
             struct.pack_into("<I", header, 64, flags)
             path.write_bytes(header)
-            args = [QEMU, "-M", "virt,uvm-proxy=on", "-cpu", "cortex-a57",
+            args = [QEMU, "-M", "virt,uvm-proxy=on,gic-version=3", "-cpu", "cortex-a57",
                     "-nodefaults", "-display", "none", "-smp", str(cpus),
                     "-accel", "tcg,thread=single",
                     "-global", f"axi-proxy.shm-path={path}",

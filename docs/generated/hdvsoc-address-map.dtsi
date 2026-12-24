@@ -1,0 +1,16 @@
+/* Generated from platform/address-map.json. Do not edit. */
+/* Supported first round: QEMU virt, GICv3, secure=off, gicv2m=off. */
+/ {
+    hdvsoc_proxy: vcore-proxy@e000000 {
+        compatible = "hdvp,vcore-proxy";
+        reg = <0x0 0x0xe000000 0x0 0x0x10000>;
+        interrupts = <0 0x30 4>;
+        hdvsoc,forward-addr-mode = "proxy-offset";
+        hdvsoc,forward-add-base-to-bfm = <0>;
+        hdvsoc,reverse-addr-mode = "system-physical";
+        hdvsoc,reverse-mmio-default = <0>;
+        hdvsoc,debug-offset = <0xf000>;
+        hdvsoc,debug-size = <0x100>;
+        status = "okay";
+    };
+};
