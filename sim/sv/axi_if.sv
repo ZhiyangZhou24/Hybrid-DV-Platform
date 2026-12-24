@@ -5,11 +5,30 @@
  * Data bus is 64 bits (8 byte lanes); address is a byte offset inside the
  * device register window (QEMU's axi-proxy already subtracts the window base).
  */
-interface axi_if(input logic aclk, input logic aresetn);
+interface axi_if #(
+  parameter int ADDR_WIDTH = 32,
+  parameter int DATA_WIDTH = 64,
+  parameter int ID_WIDTH   = 4
+) (
+  input logic aclk,
+  input logic aresetn
+);
+  localparam int STRB_WIDTH = DATA_WIDTH / 8;
+
+  /* Parameter support matrix (Sprint 2 AXI-03): 32/64-bit address,
+   * 64-bit data, 1..8-bit ID. Unsupported combinations fail explicitly. */
+  initial begin
+    if (!(ADDR_WIDTH == 32 || ADDR_WIDTH == 64))
+      $fatal(1, "axi_if: unsupported ADDR_WIDTH=%0d (supported 32/64)", ADDR_WIDTH);
+    if (DATA_WIDTH != 64)
+      $fatal(1, "axi_if: unsupported DATA_WIDTH=%0d (supported 64)", DATA_WIDTH);
+    if (ID_WIDTH < 1 || ID_WIDTH > 8)
+      $fatal(1, "axi_if: unsupported ID_WIDTH=%0d (supported 1..8)", ID_WIDTH);
+  end
 
   /* Write address channel */
-  logic [3:0]  awid;
-  logic [31:0] awaddr;
+  logic [ID_WIDTH-1:0] awid;
+  logic [ADDR_WIDTH-1:0] awaddr;
   logic [7:0]  awlen;
   logic [2:0]  awsize;
   logic [1:0]  awburst;
@@ -23,21 +42,21 @@ interface axi_if(input logic aclk, input logic aresetn);
   logic        awready;
 
   /* Write data channel */
-  logic [63:0] wdata;
-  logic [7:0]  wstrb;
+  logic [DATA_WIDTH-1:0] wdata;
+  logic [STRB_WIDTH-1:0] wstrb;
   logic        wlast;
   logic        wvalid;
   logic        wready;
 
   /* Write response channel */
-  logic [3:0]  bid;
+  logic [ID_WIDTH-1:0] bid;
   logic [1:0]  bresp;
   logic        bvalid;
   logic        bready;
 
   /* Read address channel */
-  logic [3:0]  arid;
-  logic [31:0] araddr;
+  logic [ID_WIDTH-1:0] arid;
+  logic [ADDR_WIDTH-1:0] araddr;
   logic [7:0]  arlen;
   logic [2:0]  arsize;
   logic [1:0]  arburst;
@@ -48,8 +67,8 @@ interface axi_if(input logic aclk, input logic aresetn);
   logic        arready;
 
   /* Read data channel */
-  logic [3:0]  rid;
-  logic [63:0] rdata;
+  logic [ID_WIDTH-1:0] rid;
+  logic [DATA_WIDTH-1:0] rdata;
   logic [1:0]  rresp;
   logic        rlast;
   logic        rvalid;
@@ -82,6 +101,49 @@ interface axi_if(input logic aclk, input logic aresetn);
     arvalid = 1'b0;
     rready  = 1'b0;
   end
+
+  /* Standard five-channel AXI4 subset plus QEMU debug sidebands
+   * (awmaster_id/awattr, armaster_id/arattr are not standard AXI signals). */
+  modport master (
+    input  aclk, aresetn,
+    output awid, awaddr, awlen, awsize, awburst, awprot,
+           awmaster_id, awattr, awvalid,
+    input  awready,
+    output wdata, wstrb, wlast, wvalid,
+    input  wready,
+    input  bid, bresp, bvalid,
+    output bready,
+    output arid, araddr, arlen, arsize, arburst, arprot,
+           armaster_id, arattr, arvalid,
+    input  arready,
+    input  rid, rdata, rresp, rlast, rvalid,
+    output rready
+  );
+  modport slave (
+    input  aclk, aresetn,
+    input  awid, awaddr, awlen, awsize, awburst, awprot,
+           awmaster_id, awattr, awvalid,
+    output awready,
+    input  wdata, wstrb, wlast, wvalid,
+    output wready,
+    output bid, bresp, bvalid,
+    input  bready,
+    input  arid, araddr, arlen, arsize, arburst, arprot,
+           armaster_id, arattr, arvalid,
+    output arready,
+    output rid, rdata, rresp, rlast, rvalid,
+    input  rready
+  );
+  modport monitor (
+    input aclk, aresetn,
+    input awid, awaddr, awlen, awsize, awburst, awprot,
+          awmaster_id, awattr, awvalid, awready,
+          wdata, wstrb, wlast, wvalid, wready,
+          bid, bresp, bvalid, bready,
+          arid, araddr, arlen, arsize, arburst, arprot,
+          armaster_id, arattr, arvalid, arready,
+          rid, rdata, rresp, rlast, rvalid, rready
+  );
 
 endinterface
 

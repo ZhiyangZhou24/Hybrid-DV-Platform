@@ -12,7 +12,7 @@
 class axi_item extends uvm_sequence_item;
 
   rand bit        is_write;
-  rand bit [31:0] addr;
+  rand bit [63:0] addr;
   rand bit [2:0]  size;
   rand bit [63:0] wdata;
   bit      [7:0]  len;

@@ -22,10 +22,10 @@ class axi_master_driver extends uvm_component;
       `uvm_fatal("AXI_DRV", "s_axi_vif not set in config_db")
   endfunction
 
-  /* Address of beat N per AXI4 INCR/FIXED/WRAP rules. */
-  function automatic int unsigned beat_addr(axi_item t, int unsigned beat);
-    int unsigned nbytes, start, block, off;
-    nbytes = 1 << t.size;
+  /* Address of beat N per AXI4 INCR/FIXED/WRAP rules (64-bit safe). */
+  function automatic longint unsigned beat_addr(axi_item t, int unsigned beat);
+    longint unsigned nbytes, start, block, off;
+    nbytes = 64'd1 << t.size;
     start  = t.addr;
     case (t.burst)
       2'b00: beat_addr = start;                       /* FIXED */
@@ -40,11 +40,16 @@ class axi_master_driver extends uvm_component;
   endfunction
 
   task automatic do_transfer(axi_item t);
-    int unsigned nbytes, nbeats, idx, max_beats, beats_left, off;
+    longint unsigned nbytes, idx, max_beats, beats_left, off;
+    int unsigned nbeats;
     axi_item sub;
 
+    /* Legacy UVM driver is bound to the default 32-bit axi_if; never
+     * silently truncate a 64-bit address. 64-bit paths use qemu_axi_master. */
+    if (t.addr[63:32] != 32'd0)
+      `uvm_fatal("AXI_DRV", $sformatf("64-bit address 0x%016x requires 64-bit interface/backend", t.addr))
     if (t.burst == 2'b01 && t.len > 0) begin
-      nbytes = 1 << t.size;
+      nbytes = 64'd1 << t.size;
       nbeats = int'(t.len) + 1;
       if ((t.addr[11:0] + nbytes * nbeats) > 4096) begin
         /* AXI4 requires INCR bursts not to cross 4KiB boundaries: split. */
@@ -53,8 +58,8 @@ class axi_master_driver extends uvm_component;
         t.resp = 2'b00;
         idx = 0;
         while (idx < nbeats) begin
-          off = (t.addr + idx * nbytes) & 12'hfff;
-          max_beats = (4096 - off) / nbytes;
+          off = (t.addr + idx * nbytes) & 64'hfff;
+          max_beats = (64'd4096 - off) / nbytes;
           if (max_beats == 0) max_beats = 1;
           beats_left = nbeats - idx;
           if (max_beats > beats_left) max_beats = beats_left;
@@ -99,7 +104,7 @@ class axi_master_driver extends uvm_component;
   endtask
 
   task automatic drive_w_beat(axi_item t, int unsigned beat);
-    int unsigned addr_b, nbytes, lane;
+    longint unsigned addr_b, nbytes, lane;
     bit [7:0]    strb;
     bit [63:0]   raw_data, data_lane;
 
@@ -170,7 +175,8 @@ class axi_master_driver extends uvm_component;
   endtask
 
   task automatic do_read(axi_item t);
-    int unsigned nbeats, beat, nbytes, lane, addr_b;
+    int unsigned nbeats, beat;
+    longint unsigned nbytes, lane, addr_b;
     bit [63:0]   raw, mask, val;
     bit          last;
     bit [1:0]    resp;

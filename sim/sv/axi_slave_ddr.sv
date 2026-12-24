@@ -70,6 +70,9 @@ module axi_slave_ddr #(
 
   initial begin
     int tmp;
+    if ($bits(s_axi.awaddr) != 32 || $bits(s_axi.araddr) != 32 ||
+        $bits(s_axi.wdata) != 64 || $bits(s_axi.rdata) != 64)
+      $fatal(1, "axi_slave_ddr legacy DDR model supports ADDR_WIDTH=32/DATA_WIDTH=64 only; use qemu_axi_slave for 64-bit address mode");
     if ($value$plusargs("DDR_RD_LATENCY=%d", tmp))
       rd_latency = tmp;
     if ($value$plusargs("DDR_ID_LAT_STEP=%d", tmp))

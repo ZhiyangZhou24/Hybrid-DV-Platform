@@ -22,22 +22,22 @@ module axi_protocol_checker (axi_if s_axi);
     $display("AXI_PROTOCOL_ERROR: %s @ %0t", msg, $time);
   endtask
 
-  task automatic check_4k(input string ch, input logic [31:0] addr,
+  task automatic check_4k(input string ch, input logic [63:0] addr,
                           input logic [2:0] size, input logic [1:0] burst,
                           input logic [7:0] len);
-    int unsigned nbytes, bytes, block, off;
-    nbytes = 1 << size;
-    bytes = (int'(len) + 1) * nbytes;
+    longint unsigned nbytes, bytes, block, off;
+    nbytes = 64'd1 << size;
+    bytes = (longint'(len) + 1) * nbytes;
     if (burst == 2'b01) begin
-      if ((int'(addr[11:0]) + bytes) > 4096)
-        flag_err($sformatf("%s INCR burst crosses 4K addr=0x%08x bytes=%0d",
+      if ((64'(addr[11:0]) + bytes) > 64'd4096)
+        flag_err($sformatf("%s INCR burst crosses 4K addr=0x%016x bytes=%0d",
                            ch, addr, bytes));
     end else if (burst == 2'b10) begin
       block = bytes;
       if (block == 0) block = nbytes;
-      off = int'(addr[11:0]) % block;
-      if ((int'(addr[11:0]) - off + block) > 4096)
-        flag_err($sformatf("%s WRAP burst crosses 4K addr=0x%08x block=%0d",
+      off = 64'(addr[11:0]) % block;
+      if ((64'(addr[11:0]) - off + block) > 64'd4096)
+        flag_err($sformatf("%s WRAP burst crosses 4K addr=0x%016x block=%0d",
                            ch, addr, block));
     end
   endtask
@@ -107,7 +107,7 @@ module axi_protocol_checker (axi_if s_axi);
     end else begin
       if (s_axi.awvalid && s_axi.awready) begin
         w_len_q.push_back(int'(s_axi.awlen));
-        check_4k("AW", s_axi.awaddr, s_axi.awsize, s_axi.awburst, s_axi.awlen);
+        check_4k("AW", 64'(s_axi.awaddr), s_axi.awsize, s_axi.awburst, s_axi.awlen);
       end
       if (s_axi.wvalid && s_axi.wready)
         w_last_q.push_back(s_axi.wlast);
@@ -124,7 +124,7 @@ module axi_protocol_checker (axi_if s_axi);
 
       if (s_axi.arvalid && s_axi.arready) begin
         r_left[s_axi.arid].push_back(int'(s_axi.arlen));
-        check_4k("AR", s_axi.araddr, s_axi.arsize, s_axi.arburst, s_axi.arlen);
+        check_4k("AR", 64'(s_axi.araddr), s_axi.arsize, s_axi.arburst, s_axi.arlen);
       end
       if (s_axi.rvalid && s_axi.rready) begin
         int id;

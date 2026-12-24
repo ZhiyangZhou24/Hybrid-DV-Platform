@@ -47,9 +47,9 @@ class axi_monitor extends uvm_monitor;
       `uvm_fatal("AXI_MON", "s_axi_vif not set")
   endfunction
 
-  function automatic int unsigned mon_beat_addr(axi_item t, int unsigned beat);
-    int unsigned nbytes, start, block, off;
-    nbytes = 1 << t.size;
+  function automatic longint unsigned mon_beat_addr(axi_item t, int unsigned beat);
+    longint unsigned nbytes, start, block, off;
+    nbytes = 64'd1 << t.size;
     start  = t.addr;
     case (t.burst)
       2'b00: mon_beat_addr = start;
@@ -65,10 +65,10 @@ class axi_monitor extends uvm_monitor;
 
   function automatic bit [63:0] normalize_rdata(axi_item t, int unsigned beat,
                                                 bit [63:0] raw);
-    int unsigned nbytes, lane;
+    longint unsigned nbytes, lane;
     bit [63:0] mask;
     bit [63:0] raw_shifted;
-    int unsigned addr_b;
+    longint unsigned addr_b;
     addr_b = mon_beat_addr(t, beat);
     nbytes = 1 << t.size;
     lane   = addr_b & 7;
@@ -111,7 +111,7 @@ class axi_monitor extends uvm_monitor;
           cur_wr = axi_item::type_id::create("mon_wr");
           cur_wr.is_write = 1;
           cur_wr.id    = vif.awid;
-          cur_wr.addr  = vif.awaddr;
+          cur_wr.addr  = 64'(vif.awaddr);
           cur_wr.len   = vif.awlen;
           cur_wr.size  = vif.awsize;
           cur_wr.burst = vif.awburst;
@@ -148,7 +148,7 @@ class axi_monitor extends uvm_monitor;
           cur_rd = axi_item::type_id::create("mon_rd");
           cur_rd.is_write = 0;
           cur_rd.id    = vif.arid;
-          cur_rd.addr  = vif.araddr;
+          cur_rd.addr  = 64'(vif.araddr);
           cur_rd.len   = vif.arlen;
           cur_rd.size  = vif.arsize;
           cur_rd.burst = vif.arburst;
