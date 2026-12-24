@@ -11,6 +11,14 @@ import "DPI-C" function int dpi_bridge_reverse_enable();
 import "DPI-C" function int dpi_bridge_reverse(
     input longint unsigned addr, input int size, input int is_write,
     input longint unsigned data, output longint unsigned result, input int timeout_ms);
+/* Non-blocking reverse API (AXI-06): single owner slot 7, no sleep/wait. */
+import "DPI-C" function int dpi_bridge_reverse_try_submit(
+    input longint unsigned addr, input int size, input int is_write,
+    input longint unsigned data, output longint unsigned seq);
+import "DPI-C" function int dpi_bridge_reverse_poll_response(
+    input longint unsigned seq, output longint unsigned result, output int resp);
+import "DPI-C" function int dpi_bridge_reverse_status();
+import "DPI-C" function int dpi_bridge_reverse_abort(input longint unsigned seq);
 
 /* --- control plane (register window transactions) --- */
 import "DPI-C" function int  dpi_bridge_attach(input string path, input int dev);

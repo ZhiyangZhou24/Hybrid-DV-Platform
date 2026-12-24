@@ -44,11 +44,83 @@ int      dpi_bridge_ram_dump_file(const char *path, uint64_t off, uint64_t len);
 /* 1 = DUT reset done, start servicing requests. */
 int  dpi_bridge_ready(int dev);
 /* One synchronous SV producer, right-justified little-endian scalar beats.
- * 0/2/3 are AXI responses; a negative result is a transport failure. */
+ * 0/2/3 are AXI responses; DPI_REVERSE_ERR_FAULT (-1) is a transport/session
+ * fault and DPI_REVERSE_ERR_ARG (-2) is an API argument/ownership error. */
 int dpi_bridge_reverse_enable(void);
 int dpi_bridge_reverse(unsigned long long addr, int size, int write,
                        unsigned long long data, unsigned long long *result,
                        int timeout_ms);
+
+/*
+ * Non-blocking reverse API (HDVP AXI-06, ABI v3 slot 7, single owner).
+ * These calls never sleep or wait for the peer.  A slot may use either the
+ * blocking API above or this async API, never both in one session.
+ *
+ * Return-code contract (Sprint 1 R2 / S1-R1-04):
+ *   DPI_REVERSE_OK (0), DPI_REVERSE_BUSY (1), and AXI_RESP_DECERR (3) are
+ *   normal non-negative results.  Negative results are split:
+ *     DPI_REVERSE_ERR_ARG   (-2): caller/API argument or state error (wrong
+ *       seq, null pointer, no pending async request, wrong owner/mode,
+ *       inactive slot).  No pending/seq/ring/fault state is changed; caller
+ *       may fix the call and retry (e.g. poll again with the correct seq).
+ *     DPI_REVERSE_ERR_FAULT (-1): transport/session protocol fault (already
+ *       faulted session, sync_flags BRIDGE_SYNC_FAILED, rsp_fault either
+ *       side, ring response seq mismatch/malformed response, seq exhausted,
+ *       ring push failure, blocking timeout/transport failure).  Session is
+ *       sticky-failed; pending cleared; late responses cannot match a new
+ *       request; recovery requires a fresh attach/restart.
+ *
+ * dpi_bridge_reverse_try_submit():
+ *   0  accepted; *seq_out set and exactly one request published into slot 7.
+ *   1  busy: async request pending while session healthy; no seq change, no
+ *      push/retry, no request-data mutation.
+ *   3  AXI_RESP_DECERR: invalid/unaligned/overflowing/out-of-policy request
+ *      or unsupported width; no seq change, no push (caller completes DECERR
+ *      locally); session stays healthy.
+ *  -1  DPI_REVERSE_ERR_FAULT: session already faulty or protocol failure
+ *      while publishing; pre-existing fault causes no seq/ring mutation.
+ *  -2  DPI_REVERSE_ERR_ARG: null seq pointer, reverse not enabled/active,
+ *      wrong API owner/mode; no state change.
+ * Known session fault takes precedence over busy.
+ *
+ * dpi_bridge_reverse_poll_response(seq, result, resp):
+ *   1  matching valid response ready; result/resp populated, pending cleared.
+ *   0  still pending (no state change; caller may advance SV clock/IRQ/forward
+ *      progress and poll again).
+ *  -2  DPI_REVERSE_ERR_ARG: null output, no pending async request, wrong API
+ *      mode, or caller passed wrong seq while session healthy; pending/seq/
+ *      ring stay intact so the correct seq can still be polled.
+ *  -1  DPI_REVERSE_ERR_FAULT: session sync/rsp fault, wrong-seq or malformed
+ *      response popped from the ring, or late/stale poll on failed session;
+ *      session sticky-failed, pending cleared where present, no mixing with a
+ *      new transaction.
+ *
+ * dpi_bridge_reverse_status(): bitmask of DPI_REVERSE_STATUS_* below.
+ *   ENABLED requires reverse capability, ACTIVE slot and healthy session;
+ *   PENDING only while a healthy async request is in flight; FAULT when
+ *   sync_flags BRIDGE_SYNC_FAILED or either rsp_fault is set.
+ * dpi_bridge_reverse_abort(seq): caller-side timeout/cancel; requires current
+ *   pending async seq; clears pending and marks session failed (returns 0).
+ *   Wrong/missing seq/mode returns DPI_REVERSE_ERR_ARG without state change;
+ *   already-failed session returns DPI_REVERSE_ERR_FAULT after clearing
+ *   pending.  Late responses cannot match a new request.
+ */
+#define DPI_REVERSE_OK              0
+#define DPI_REVERSE_BUSY            1
+#define DPI_REVERSE_ERR_FAULT       (-1)
+#define DPI_REVERSE_ERR_ARG         (-2)
+#define DPI_REVERSE_STATUS_ENABLED   0x1
+#define DPI_REVERSE_STATUS_PENDING   0x2
+#define DPI_REVERSE_STATUS_FAULT     0x4
+#define DPI_REVERSE_STATUS_BLOCKING  0x8
+#define DPI_REVERSE_STATUS_ASYNC     0x10
+int dpi_bridge_reverse_try_submit(unsigned long long addr, int size, int is_write,
+                                  unsigned long long data,
+                                  unsigned long long *seq_out);
+int dpi_bridge_reverse_poll_response(unsigned long long seq,
+                                     unsigned long long *result, int *resp);
+int dpi_bridge_reverse_status(void);
+int dpi_bridge_reverse_abort(unsigned long long seq);
 
 /*
  * Legacy polling API for 32-bit IDs. Larger IDs receive DECERR.

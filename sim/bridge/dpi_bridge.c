@@ -8,6 +8,7 @@
  */
 #include "dpi_bridge.h"
 #include "bridge_abi.h"
+#include "hdvsoc_address_map.h"
 
 #include <errno.h>
 #include <time.h>
@@ -27,6 +28,17 @@ static BridgeHeader *g_hdr;
 static BridgeDev    *g_slot;
 static void         *g_ram;
 static size_t        g_ram_mapped;
+
+/* Reverse API ownership and single outstanding async request (AXI-06).
+ * ABI v3 slot 7 has no extra fields; this state is per simulator process. */
+enum {
+    REVERSE_MODE_NONE = 0,
+    REVERSE_MODE_BLOCKING = 1,
+    REVERSE_MODE_ASYNC = 2,
+};
+static int g_reverse_mode;
+static int g_reverse_pending;
+static uint64_t g_reverse_pending_seq;
 
 static BridgeDev *slot_of(int dev)
 {
@@ -89,6 +101,9 @@ int dpi_bridge_attach(const char *path, int dev)
               BRIDGE_CAP_MASTER_ATTRS;
 
     epoch_valid = servicing = 0;
+    g_reverse_mode = REVERSE_MODE_NONE;
+    g_reverse_pending = 0;
+    g_reverse_pending_seq = 0;
     timing_trace = getenv("VCORE_TIMING_TRACE") != NULL;
     g_hdr = h;
     g_slot = &h->dev[dev];
@@ -296,19 +311,188 @@ static int64_t reverse_now_ns(void)
     return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 
+static int reverse_args_valid(unsigned long long addr, int size, int write)
+{
+    if ((size != 1 && size != 2 && size != 4 && size != 8) ||
+        (addr & (unsigned long long)(size - 1)) ||
+        (write != 0 && write != 1)) {
+        return 0;
+    }
+    /* Reject address/size wrap at the top of the 64-bit space. */
+    if (addr > UINT64_MAX - (unsigned long long)(size - 1)) return 0;
+    return 1;
+}
+
+/* First-round async reverse address policy (AXI-02): system-physical
+ * guest RAM only; reject proxy re-entry (any overlap), cross-range/size
+ * overflow and unlisted MMIO/GIC/secure addresses locally as DECERR. */
+static int reverse_async_policy_valid(unsigned long long addr, int size)
+{
+    if (!reverse_args_valid(addr, size, 0)) return 0;
+    /* Single-source policy generated from platform/address-map.json. */
+    return hdvsoc_reverse_async_policy_allowed((uint64_t)addr, (uint32_t)size);
+}
+
+static void reverse_fault(BridgeDev *d, unsigned long long seq,
+                          unsigned long long addr)
+{
+    fprintf(stderr, "[dpi_bridge] reverse transport failed seq=%llu addr=0x%llx\n",
+            seq, addr);
+    __atomic_store_n(&d->rsp_fault, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_hdr->dev[0].rsp_fault, 1u, __ATOMIC_RELEASE);
+    __atomic_fetch_or(&g_hdr->sync_flags, BRIDGE_SYNC_FAILED, __ATOMIC_RELEASE);
+    g_reverse_pending = 0;
+}
+
+/* Single session-health predicate shared by status/submit/poll/blocking.
+ * bridge_client publishes BRIDGE_SYNC_FAILED and rsp_fault separately, so a
+ * healthy session requires ALL failure indicators clear with acquire loads. */
+static int reverse_session_faulted(void)
+{
+    if (!g_hdr) return 1;
+    if (__atomic_load_n(&g_hdr->sync_flags, __ATOMIC_ACQUIRE) & BRIDGE_SYNC_FAILED)
+        return 1;
+    if (__atomic_load_n(&g_hdr->dev[BRIDGE_REVERSE_DEV].rsp_fault, __ATOMIC_ACQUIRE))
+        return 1;
+    if (__atomic_load_n(&g_hdr->dev[0].rsp_fault, __ATOMIC_ACQUIRE))
+        return 1;
+    return 0;
+}
+
+static int reverse_session_ok(void)
+{
+    if (!g_hdr ||
+        !(__atomic_load_n(&g_hdr->caps, __ATOMIC_ACQUIRE) & BRIDGE_CAP_REVERSE)) {
+        return 0;
+    }
+    if (__atomic_load_n(&g_hdr->dev[BRIDGE_REVERSE_DEV].client_active,
+                         __ATOMIC_ACQUIRE) != BRIDGE_REVERSE_ACTIVE) {
+        return 0;
+    }
+    return !reverse_session_faulted();
+}
+
+int dpi_bridge_reverse_try_submit(unsigned long long addr, int size, int is_write,
+                                  unsigned long long data,
+                                  unsigned long long *seq_out)
+{
+    BridgeDev *d;
+    BridgeTxn t;
+
+    if (!seq_out) return DPI_REVERSE_ERR_ARG;
+    *seq_out = 0;
+    if (!g_hdr ||
+        !(__atomic_load_n(&g_hdr->caps, __ATOMIC_ACQUIRE) & BRIDGE_CAP_REVERSE)) {
+        return DPI_REVERSE_ERR_ARG;
+    }
+    /* Known session fault takes precedence over busy. */
+    if (reverse_session_faulted()) return DPI_REVERSE_ERR_FAULT;
+    if (!reverse_session_ok()) return DPI_REVERSE_ERR_ARG;
+    if (g_reverse_mode == REVERSE_MODE_BLOCKING) return DPI_REVERSE_ERR_ARG;
+    if (g_reverse_pending) return DPI_REVERSE_BUSY; /* no seq/ring change */
+    if (!reverse_async_policy_valid(addr, size) || (is_write != 0 && is_write != 1)) {
+        return AXI_RESP_DECERR;
+    }
+    d = &g_hdr->dev[BRIDGE_REVERSE_DEV];
+    g_reverse_mode = REVERSE_MODE_ASYNC;
+    if (d->last_seq == UINT64_MAX) {
+        reverse_fault(d, UINT64_MAX, addr);
+        return DPI_REVERSE_ERR_FAULT;
+    }
+    memset(&t, 0, sizeof(t));
+    t.seq = ++d->last_seq;
+    t.addr = addr;
+    t.len = 1;
+    t.size = size;
+    t.flags = is_write ? BRIDGE_TXN_F_WRITE : 0;
+    t.wdata = data;
+    t.wstrb = is_write ? (1u << size) - 1 : 0;
+    if (bridge_dev_req_push(d, &t)) {
+        reverse_fault(d, t.seq, addr);
+        return DPI_REVERSE_ERR_FAULT;
+    }
+    g_reverse_pending = 1;
+    g_reverse_pending_seq = t.seq;
+    *seq_out = t.seq;
+    return DPI_REVERSE_OK;
+}
+
+int dpi_bridge_reverse_poll_response(unsigned long long seq,
+                                     unsigned long long *result, int *resp)
+{
+    BridgeDev *d;
+    BridgeRsp r;
+
+    if (!result || !resp) return DPI_REVERSE_ERR_ARG;
+    *result = 0;
+    *resp = 0;
+    if (!g_hdr || g_reverse_mode != REVERSE_MODE_ASYNC)
+        return DPI_REVERSE_ERR_ARG;
+    /* A known session fault takes precedence over pending/seq checks. */
+    if (reverse_session_faulted()) {
+        g_reverse_pending = 0;
+        return DPI_REVERSE_ERR_FAULT;
+    }
+    if (!g_reverse_pending) return DPI_REVERSE_ERR_ARG;
+    if (seq != g_reverse_pending_seq) return DPI_REVERSE_ERR_ARG;
+    d = &g_hdr->dev[BRIDGE_REVERSE_DEV];
+    if (!bridge_dev_rsp_pop(d, &r)) return 0;
+    if (r.seq != seq || (r.resp != AXI_RESP_OKAY &&
+        r.resp != AXI_RESP_DECERR && r.resp != AXI_RESP_SLVERR)) {
+        reverse_fault(d, seq, 0);
+        return DPI_REVERSE_ERR_FAULT;
+    }
+    *result = r.rdata;
+    *resp = (int)r.resp;
+    g_reverse_pending = 0;
+    return 1;
+}
+
+int dpi_bridge_reverse_status(void)
+{
+    int status = 0;
+    if (!g_hdr) return 0;
+    if (reverse_session_ok()) status |= DPI_REVERSE_STATUS_ENABLED;
+    if (reverse_session_faulted()) {
+        status |= DPI_REVERSE_STATUS_FAULT;
+    } else if (g_reverse_pending) {
+        status |= DPI_REVERSE_STATUS_PENDING;
+    }
+    if (g_reverse_mode == REVERSE_MODE_BLOCKING) status |= DPI_REVERSE_STATUS_BLOCKING;
+    if (g_reverse_mode == REVERSE_MODE_ASYNC) status |= DPI_REVERSE_STATUS_ASYNC;
+    return status;
+}
+
+int dpi_bridge_reverse_abort(unsigned long long seq)
+{
+    BridgeDev *d;
+    if (!g_hdr || g_reverse_mode != REVERSE_MODE_ASYNC ||
+        !g_reverse_pending || seq != g_reverse_pending_seq) {
+        return DPI_REVERSE_ERR_ARG;
+    }
+    if (reverse_session_faulted()) {
+        g_reverse_pending = 0;
+        return DPI_REVERSE_ERR_FAULT;
+    }
+    d = &g_hdr->dev[BRIDGE_REVERSE_DEV];
+    reverse_fault(d, seq, 0);
+    return 0;
+}
+
 int dpi_bridge_reverse(unsigned long long addr, int size, int write,
                        unsigned long long data, unsigned long long *result,
                        int timeout_ms)
 {
-    if (!result) return -1;
+    if (!result) return DPI_REVERSE_ERR_ARG;
     *result = 0;
     if (!g_hdr || timeout_ms < 1 || timeout_ms > 60000 ||
-        !(__atomic_load_n(&g_hdr->caps, __ATOMIC_ACQUIRE) & BRIDGE_CAP_REVERSE)) return -1;
+        !(__atomic_load_n(&g_hdr->caps, __ATOMIC_ACQUIRE) & BRIDGE_CAP_REVERSE)) return DPI_REVERSE_ERR_ARG;
+    if (reverse_session_faulted()) return DPI_REVERSE_ERR_FAULT;
+    if (g_reverse_mode == REVERSE_MODE_ASYNC) return DPI_REVERSE_ERR_ARG;
+    if (!reverse_session_ok()) return DPI_REVERSE_ERR_ARG;
+    if (!reverse_args_valid(addr, size, write)) return AXI_RESP_DECERR;
+    g_reverse_mode = REVERSE_MODE_BLOCKING;
     BridgeDev *d = &g_hdr->dev[BRIDGE_REVERSE_DEV];
-    if (__atomic_load_n(&d->client_active, __ATOMIC_ACQUIRE) != BRIDGE_REVERSE_ACTIVE ||
-        __atomic_load_n(&d->rsp_fault, __ATOMIC_ACQUIRE)) return -1;
-    if ((size != 1 && size != 2 && size != 4 && size != 8) ||
-        (addr & (size - 1)) || (write != 0 && write != 1)) return AXI_RESP_DECERR;
     BridgeTxn t;
     BridgeRsp r;
     int64_t end = reverse_now_ns() + (int64_t)timeout_ms * 1000000;
@@ -323,8 +507,7 @@ int dpi_bridge_reverse(unsigned long long addr, int size, int write,
     t.wstrb = write ? (1u << size) - 1 : 0;
     if (bridge_dev_req_push(d, &t)) goto fault;
     for (;;) {
-        if (__atomic_load_n(&d->rsp_fault, __ATOMIC_ACQUIRE) ||
-            __atomic_load_n(&g_hdr->dev[0].rsp_fault, __ATOMIC_ACQUIRE)) goto fault;
+        if (reverse_session_faulted()) goto fault;
         if (bridge_dev_rsp_pop(d, &r)) {
             if (r.seq != t.seq || (r.resp != AXI_RESP_OKAY &&
                 r.resp != AXI_RESP_DECERR && r.resp != AXI_RESP_SLVERR)) goto fault;
@@ -335,12 +518,8 @@ int dpi_bridge_reverse(unsigned long long addr, int size, int write,
         usleep(20);
     }
 fault:
-    fprintf(stderr, "[dpi_bridge] reverse transport failed seq=%llu addr=0x%llx\n",
-            (unsigned long long)t.seq, addr);
-    __atomic_store_n(&d->rsp_fault, 1u, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_hdr->dev[0].rsp_fault, 1u, __ATOMIC_RELEASE);
-    __atomic_fetch_or(&g_hdr->sync_flags, BRIDGE_SYNC_FAILED, __ATOMIC_RELEASE);
-    return -1;
+    reverse_fault(d, t.seq, addr);
+    return DPI_REVERSE_ERR_FAULT;
 }
 
 int dpi_bridge_ready(int dev)
