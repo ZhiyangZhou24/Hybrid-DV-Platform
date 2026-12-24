@@ -4,7 +4,7 @@ QEMU v10.2.4 的 axi-proxy 和仿真器必须同时升级。项目内的 `shared
 
 ## 可选反向访问
 
-[P0-E](reverse-access.md) 增加 BRIDGE_CAP_REVERSE（位 6）与两个 DPI 函数，共 28 项声明。双方显式启用时，槽 7 由 SV 发布请求、QEMU 发布响应，client_active 为 2 表示等待 QEMU，3 表示已握手。以下正向客户端的所有权与取消规则仅适用于正向槽。
+[P0-E](reverse-access.md) 增加 BRIDGE_CAP_REVERSE（位 6）与两个 DPI 函数，原共 28 项声明；HDVP AXI-06 又增加 4 项非阻塞反向 API，当前共 32 项 DPI 声明（见 [bidirectional-axi.md](bidirectional-axi.md)）。双方显式启用时，槽 7 由 SV 发布请求、QEMU 发布响应，client_active 为 2 表示等待 QEMU，3 表示已握手。以下正向客户端的所有权与取消规则仅适用于正向槽。
 
 ## 可选时间观测
 

@@ -25,6 +25,9 @@ VCORE_SIMV=$HOME/.cache/qemu-sv-vcore/uvm/bin/simv python3 sim/tests/test_revers
 
 ## 如何接入新的 SV 发起端
 
+> Sprint 1 / AXI-06 新增非阻塞 `dpi_bridge_reverse_try_submit/poll_response/status/abort` API 与单槽所有权规则，见 [bidirectional-axi.md](bidirectional-axi.md)；旧阻塞 `dpi_bridge_reverse` 保持兼容，用于既有参考回归。
+
+
 [测试台](../sim/sv/dpi_bridge.sv) 在 attach 后、ready 前调用一次 `dpi_bridge_reverse_enable()`。等待 QEMU 接受握手后，由一个 SV 进程调用下面的阻塞函数。示例由 CPU 写入启动，天然满足握手完成条件。
 
 ```systemverilog
@@ -40,8 +43,9 @@ if (rc < 0) $fatal(1, "reverse transport failed");
 |---|---|
 | 0 | OKAY，读取成功时 value 有效 |
 | 2 | SLVERR，QEMU 设备访问错误 |
-| 3 | DECERR，宽度、对齐、未映射地址或回访代理错误 |
-| 负数 | 未就绪、参数或传输故障。调用者应停止本次仿真 |
+| 3 | DECERR，宽度、对齐、未映射地址或回访代理错误；不消耗 seq/不发布 |
+| -1 (`DPI_REVERSE_ERR_FAULT`) | 传输/会话故障（超时、错序、环满、已故障）；sticky fault，需重新 attach/重启 |
+| -2 (`DPI_REVERSE_ERR_ARG`) | 调用参数/所有权错误（null 输出、非法 timeout、与异步 API 混用、未 active）；不改 seq/环，可修正重试 |
 
 ## 协议、锁与失效处理
 
