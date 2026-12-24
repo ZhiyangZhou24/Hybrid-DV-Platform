@@ -7,14 +7,7 @@ source "$REPO_ROOT/scripts/repo-env.sh"
 hdvp_load_repo_env "$REPO_ROOT"
 source "$HERE/verilator_env.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hdvp-axi-bidir-XXXXXX")"
-SV_PID=""; QEMU_PID=""
-cleanup() {
-  [ -n "$QEMU_PID" ] && kill "$QEMU_PID" 2>/dev/null || true
-  [ -n "$SV_PID" ] && kill "$SV_PID" 2>/dev/null || true
-  [ -n "$QEMU_PID" ] && wait "$QEMU_PID" 2>/dev/null || true
-  [ -n "$SV_PID" ] && wait "$SV_PID" 2>/dev/null || true
-  rm -rf "$WORK"
-}
+cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 python3 "$REPO_ROOT/scripts/qemu-platform-guard.py" \
   --ram-base 0x40000000 --ram-size 0x10000000 >/dev/null
@@ -40,31 +33,38 @@ select_verilator "$WORK" "$REPO_ROOT"
 "$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
   -fno-stack-protector -mgeneral-regs-only -c "$HERE/guest/axi_bidir.c" -o "$WORK/axi_bidir.o"
 "$LD_LLD" -T "$HERE/guest/link.ld" -o "$WORK/axi_bidir.elf" "$WORK/start.o" "$WORK/axi_bidir.o"
-SHM="$WORK/bridge"; UART="$WORK/uart.log"
-stdbuf -oL "$WORK/axi_bidir_tb" "+DPI_SHM=$SHM" > "$WORK/sv.log" 2>&1 &
-SV_PID=$!
-for i in $(seq 1 200); do
-  grep -q 'AXI2_BIDIR_READY' "$WORK/sv.log" 2>/dev/null && break
-  kill -0 "$SV_PID" 2>/dev/null || { cat "$WORK/sv.log" >&2; exit 1; }
-  sleep 0.02
-done
-"$QEMU_BIN" -M virt,uvm-proxy=on,gic-version=3 -cpu cortex-a57 -m 256 \
-  -accel tcg,thread=multi -display none -monitor none \
-  -kernel "$WORK/axi_bidir.elf" -serial "file:$UART" \
-  -global "axi-proxy.shm-path=$SHM" -global axi-proxy.reverse=on \
-  > "$WORK/qemu.log" 2>&1 &
-QEMU_PID=$!
+SHM="$WORK/bridge"; UART="$WORK/uart.log"; META="$WORK/supervisor-meta.json"
 set +e
-wait "$SV_PID"; svrc=$?
+python3 "$REPO_ROOT/scripts/sim_supervisor.py" --name "axi-bidir" \
+  --sv-cmd "$WORK/axi_bidir_tb" --sv-arg="+DPI_SHM=$SHM" --sv-log "$WORK/sv.log" \
+  --sv-ready-marker "AXI2_BIDIR_READY" --ready-timeout 10 \
+  --qemu-cmd "$QEMU_BIN" \
+  --qemu-arg=-M --qemu-arg=virt,uvm-proxy=on,gic-version=3 \
+  --qemu-arg=-cpu --qemu-arg=cortex-a57 --qemu-arg=-m --qemu-arg=256 \
+  --qemu-arg=-accel --qemu-arg=tcg,thread=multi \
+  --qemu-arg=-display --qemu-arg=none --qemu-arg=-monitor --qemu-arg=none \
+  --qemu-arg=-kernel --qemu-arg="$WORK/axi_bidir.elf" \
+  --qemu-arg=-serial --qemu-arg="file:$UART" \
+  --qemu-arg=-global --qemu-arg="axi-proxy.shm-path=$SHM" \
+  --qemu-arg=-global --qemu-arg=axi-proxy.reverse=on \
+  --qemu-log "$WORK/qemu.log" --overall-timeout 30 --exit-grace 3 \
+  --sv-exit-action terminate-qemu --qemu-exit-action wait-sv --drain-ms 100 \
+  --meta-file "$META" --shm "$SHM" \
+  --require-text "$WORK/sv.log::AXI2_BIDIR_001: PASS" \
+  --require-text "$WORK/sv.log::VCORE_FINISH code=0" \
+  --require-text "$UART::GUEST_AXI2_BIDIR_PASS" > "$WORK/supervisor.log" 2>&1
+suprc=$?
 set -e
-SV_PID=""
-kill "$QEMU_PID" 2>/dev/null || true
-wait "$QEMU_PID" 2>/dev/null || true
-QEMU_PID=""
+cat "$WORK/supervisor.log"
 cat "$WORK/sv.log"
 cat "$UART" 2>/dev/null || true
+if [ "$suprc" != 0 ]; then
+  echo "AXI2_BIDIR_001: FAIL supervisor_rc=$suprc" >&2
+  cat "$META" >&2 || true
+  cat "$WORK/qemu.log" >&2 || true
+  exit 1
+fi
 grep -q 'AXI2_BIDIR_001: PASS' "$WORK/sv.log"
 grep -q 'VCORE_FINISH code=0' "$WORK/sv.log"
 grep -q 'GUEST_AXI2_BIDIR_PASS' "$UART"
-[ "$svrc" = 0 ]
 echo "AXI2_BIDIR_001: PASS (guest START -> DUT M_AXI read -> reverse R -> forward B -> guest result)"

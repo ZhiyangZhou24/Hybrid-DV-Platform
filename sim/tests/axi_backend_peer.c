@@ -17,10 +17,15 @@ static int64_t now_ms(void) {
 
 int main(int argc, char **argv) {
     const char *shm = NULL;
-    int wrong_seq = 0, no_response = 0;
+    int wrong_seq = 0, no_response = 0, exit_immediately = 0;
+    int hold_request = 0, exit_fail = 0, exit_silent = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--wrong-seq")) wrong_seq = 1;
         else if (!strcmp(argv[i], "--no-response")) no_response = 1;
+        else if (!strcmp(argv[i], "--exit-immediately")) exit_immediately = 1;
+        else if (!strcmp(argv[i], "--hold-request")) hold_request = 1;
+        else if (!strcmp(argv[i], "--exit-fail")) exit_fail = 1;
+        else if (!strcmp(argv[i], "--exit-silent")) exit_silent = 1;
         else if (!shm) shm = argv[i];
     }
     if (!shm) shm = "/dev/shm/uvm_bridge";
@@ -51,8 +56,33 @@ int main(int argc, char **argv) {
         usleep(50);
     }
     if (!got) { fprintf(stderr, "backend peer: timeout request\n"); return 1; }
+    if (exit_immediately) {
+        printf("AXI_BACKEND_PEER exit_immediately seq=%llu\n",
+               (unsigned long long)rt.seq);
+        fflush(stdout);
+        return 0;
+    }
+    if (exit_fail) {
+        printf("AXI_BACKEND_PEER exit_fail seq=%llu\n",
+               (unsigned long long)rt.seq);
+        fflush(stdout);
+        return 1;
+    }
+    if (exit_silent) {
+        fflush(stdout);
+        return 0;
+    }
+    if (hold_request) {
+        printf("AXI_BACKEND_PEER hold_request seq=%llu\n",
+               (unsigned long long)rt.seq);
+        fflush(stdout);
+        sleep(10);
+        return 0;
+    }
     if (no_response) {
-        printf("AXI_BACKEND_PEER no_response\n");
+        printf("AXI_BACKEND_PEER no_response seq=%llu\n",
+               (unsigned long long)rt.seq);
+        fflush(stdout);
         usleep(500000);
         return 0;
     }

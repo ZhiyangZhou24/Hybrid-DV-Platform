@@ -59,6 +59,25 @@ scripts/verify-workspace.sh --full       # 另跑 L0/validator/DMA-QEMU/Linux-de
 第三方代码各自遵循上游许可证。主项目尚未指定发布许可证；公开发布前请确认代码、补丁、历史文档和测试样本的分发权限。
 
 
+## Sprint 3 AXI 快速验证
+
+```bash
+source ./env.sh
+make axi-soc-test
+make axi-example-test
+make axi-concurrency-check
+make axi-linux-test
+make axi-sprint3-check
+make axi-core-check            # platform core regression (no Linux assets required)
+make axi-core-test             # qemu_soc integration matrix (CORE-02)
+make axi-core-process-test     # supervisor exit/cleanup tests (CORE-01)
+make axi-soc-mmio-test         # qemu_soc reverse RAM/MMIO matrix (CORE-03)
+make axi-vcs-test              # VCS/UVM entry (BLOCKED when VCS/UVM absent, CORE-04)
+make axi-linux-early-exit-test # real Linux early-poweroff negative (CORE-01)
+make axi-instance-isolation-test # AXI-18/H01 multi-instance config/locks/identity/cleanup
+make axi18-real-multi-test      # AXI-18 real two-instance QEMU + SV/Verilator cosim
+```
+
 ## Sprint 2 AXI 快速验证
 
 ```bash

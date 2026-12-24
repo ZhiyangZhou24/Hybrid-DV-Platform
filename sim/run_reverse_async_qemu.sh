@@ -41,14 +41,7 @@ done
 [ -r "$GUEST_SRC" ] || { echo "ERROR: guest source unreadable: $GUEST_SRC" >&2; exit 1; }
 GUEST_SRC="$(realpath "$GUEST_SRC")"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hdvp-rev-async-qemu-XXXXXX")"
-SV_PID=""; QEMU_PID=""
-cleanup() {
-  [ -n "$QEMU_PID" ] && kill "$QEMU_PID" 2>/dev/null || true
-  [ -n "$SV_PID" ] && kill "$SV_PID" 2>/dev/null || true
-  [ -n "$QEMU_PID" ] && wait "$QEMU_PID" 2>/dev/null || true
-  [ -n "$SV_PID" ] && wait "$SV_PID" 2>/dev/null || true
-  rm -rf "$WORK"
-}
+cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 mkdir -p "$WORK/obj"
 select_verilator "$WORK" "$REPO_ROOT"
@@ -65,47 +58,46 @@ python3 "$HERE/check_dpi_protos.py" "$WORK/obj/Vreverse_async_tb__Dpi.h" > "$WOR
 "$LD_LLD" -T "$HERE/guest/link.ld" -o "$WORK/reverse_async.elf" "$WORK/start.o" "$WORK/reverse_async.o"
 SHM="$WORK/bridge"
 UART="$WORK/uart.log"
-stdbuf -oL "$WORK/reverse_async_tb" "+DPI_SHM=$SHM" > "$WORK/sv.log" 2>&1 &
-SV_PID=$!
-for i in $(seq 1 200); do
-  if grep -q 'REVERSE_ASYNC_READY' "$WORK/sv.log" 2>/dev/null; then break; fi
-  kill -0 "$SV_PID" 2>/dev/null || { cat "$WORK/sv.log" >&2; exit 1; }
-  sleep 0.05
-done
-grep -q 'REVERSE_ASYNC_READY' "$WORK/sv.log" || { cat "$WORK/sv.log" >&2; exit 1; }
-"$QEMU_BIN" -M virt,uvm-proxy=on,gic-version=3 -cpu cortex-a57 -m 256 \
-  -accel tcg,thread=multi -display none -monitor none \
-  -kernel "$WORK/reverse_async.elf" -serial "file:$UART" \
-  -global "axi-proxy.shm-path=$SHM" -global axi-proxy.reverse=on \
-  > "$WORK/qemu.log" 2>&1 &
-QEMU_PID=$!
-for i in $(seq 1 400); do
-  if grep -q 'REVERSE_ASYNC_REJECT' "$WORK/sv.log" 2>/dev/null; then
-    cat "$WORK/sv.log" >&2; cat "$WORK/qemu.log" >&2; exit 1
-  fi
-  if grep -q 'REVERSE_ASYNC_NESTED PASS' "$WORK/sv.log" 2>/dev/null &&
-     grep -q 'REVERSE_ASYNC_FORWARD_B PASS' "$WORK/sv.log" 2>/dev/null &&
-     grep -q 'VCORE_FINISH code=0' "$WORK/sv.log" 2>/dev/null &&
-     grep -q 'GUEST_ASYNC_REVERSE_PASS' "$UART" 2>/dev/null; then break; fi
-  kill -0 "$SV_PID" 2>/dev/null || { cat "$WORK/sv.log" >&2; cat "$WORK/qemu.log" >&2; exit 1; }
-  kill -0 "$QEMU_PID" 2>/dev/null || { cat "$WORK/sv.log" >&2; cat "$WORK/qemu.log" >&2; exit 1; }
-  sleep 0.05
-done
-grep -q 'REVERSE_ASYNC_REJECT' "$WORK/sv.log" && { cat "$WORK/sv.log" >&2; exit 1; }
-grep -q 'REVERSE_ASYNC_NESTED PASS' "$WORK/sv.log" || { cat "$WORK/sv.log" >&2; cat "$WORK/qemu.log" >&2; exit 1; }
-grep -q 'REVERSE_ASYNC_FORWARD_B PASS' "$WORK/sv.log" || { cat "$WORK/sv.log" >&2; cat "$WORK/qemu.log" >&2; exit 1; }
-grep -q 'VCORE_FINISH code=0' "$WORK/sv.log" || { cat "$WORK/sv.log" >&2; cat "$WORK/qemu.log" >&2; exit 1; }
-grep -q 'GUEST_ASYNC_REVERSE_PASS' "$UART" || { cat "$UART" >&2; cat "$WORK/sv.log" >&2; exit 1; }
-# Stop only our child QEMU after the guest completed the test.
-kill "$QEMU_PID" 2>/dev/null || true
-wait "$QEMU_PID" 2>/dev/null || true
-QEMU_PID=""
-wait "$SV_PID"; svrc=$?
-SV_PID=""
-cat "$WORK/sv.log"
-cat "$UART"
-if [ "$svrc" != 0 ] || ! grep -q 'data=0x1122334455667788 resp=0' "$WORK/sv.log"; then
-  echo "REVERSE ASYNC QEMU: FAIL (sv_rc=$svrc)" >&2
+META="$WORK/supervisor-meta.json"
+set +e
+python3 "$REPO_ROOT/scripts/sim_supervisor.py" --name "reverse-async-qemu" \
+  --sv-cmd "$WORK/reverse_async_tb" --sv-arg="+DPI_SHM=$SHM" --sv-log "$WORK/sv.log" \
+  --sv-ready-marker "REVERSE_ASYNC_READY" --ready-timeout 10 \
+  --qemu-cmd "$QEMU_BIN" \
+  --qemu-arg=-M --qemu-arg=virt,uvm-proxy=on,gic-version=3 \
+  --qemu-arg=-cpu --qemu-arg=cortex-a57 --qemu-arg=-m --qemu-arg=256 \
+  --qemu-arg=-accel --qemu-arg=tcg,thread=multi \
+  --qemu-arg=-display --qemu-arg=none --qemu-arg=-monitor --qemu-arg=none \
+  --qemu-arg=-kernel --qemu-arg="$WORK/reverse_async.elf" \
+  --qemu-arg=-serial --qemu-arg="file:$UART" \
+  --qemu-arg=-global --qemu-arg="axi-proxy.shm-path=$SHM" \
+  --qemu-arg=-global --qemu-arg=axi-proxy.reverse=on \
+  --qemu-log "$WORK/qemu.log" --overall-timeout 30 --exit-grace 3 \
+  --sv-exit-action terminate-qemu --qemu-exit-action wait-sv --drain-ms 100 \
+  --meta-file "$META" --shm "$SHM" \
+  --require-text "$WORK/sv.log::REVERSE_ASYNC_NESTED PASS" \
+  --require-text "$WORK/sv.log::REVERSE_ASYNC_FORWARD_B PASS" \
+  --require-text "$WORK/sv.log::VCORE_FINISH code=0" \
+  --require-text "$WORK/sv.log::data=0x1122334455667788 resp=0" \
+  --require-text "$UART::GUEST_ASYNC_REVERSE_PASS" > "$WORK/supervisor.log" 2>&1
+suprc=$?
+set -e
+cat "$WORK/supervisor.log"
+cat "$WORK/sv.log" 2>/dev/null || true
+cat "$UART" 2>/dev/null || true
+if grep -q 'REVERSE_ASYNC_REJECT' "$WORK/sv.log" 2>/dev/null; then
+  cat "$WORK/qemu.log" >&2 || true
+  echo "REVERSE ASYNC QEMU: FAIL (explicit reject marker)" >&2
   exit 1
 fi
+if [ "$suprc" != 0 ]; then
+  echo "REVERSE ASYNC QEMU: FAIL (supervisor_rc=$suprc)" >&2
+  cat "$META" >&2 || true
+  cat "$WORK/qemu.log" >&2 || true
+  exit 1
+fi
+grep -q 'REVERSE_ASYNC_NESTED PASS' "$WORK/sv.log"
+grep -q 'REVERSE_ASYNC_FORWARD_B PASS' "$WORK/sv.log"
+grep -q 'VCORE_FINISH code=0' "$WORK/sv.log"
+grep -q 'GUEST_ASYNC_REVERSE_PASS' "$UART"
 echo "REVERSE ASYNC QEMU: PASS (guest START -> reverse descriptor read -> forward B; debug finish preserved)"

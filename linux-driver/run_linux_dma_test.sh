@@ -50,33 +50,16 @@ for f in "$KERNEL_IMAGE" "$DTB" "$INITRAMFS" "$QEMU" "$SIMV"; do
 done
 
 WORK="$(mktemp -d /dev/shm/uvm-linux-test.XXXXXX)"
-SV_PID=""
-cleanup() {
-  if [ -n "$SV_PID" ]; then
-    kill "$SV_PID" 2>/dev/null || true
-    wait "$SV_PID" 2>/dev/null || true
-  fi
-  rm -rf "$WORK"
-}
+cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
 RAM="$WORK/ram"
 SHM="$WORK/bridge"
 UART="$WORK/uart.log"
 SVLOG="$WORK/sv.log"
+QEMULOG="$WORK/qemu.log"
+META="$WORK/supervisor-meta.json"
 truncate -s 256M "$RAM"
-
-# shellcheck disable=SC2086
-stdbuf -oL "$SIMV" +DPI_SHM="$SHM" +DPI_RAM="$RAM" \
-  +DPI_RAM_BASE=40000000 +DPI_RAM_SIZE=10000000 $SV_ARGS >"$SVLOG" 2>&1 &
-SV_PID=$!
-
-for _ in $(seq 1 100); do
-  if grep -q "bridge ready" "$SVLOG" 2>/dev/null; then break; fi
-  kill -0 "$SV_PID" 2>/dev/null || { echo "ERROR: Verilator harness exited early" >&2; cat "$SVLOG" >&2; exit 1; }
-  sleep 0.1
-done
-grep -q "bridge ready" "$SVLOG" || { echo "ERROR: Verilator harness not ready" >&2; cat "$SVLOG" >&2; exit 1; }
 
 KERNEL_APPEND="console=ttyAMA0 rdinit=/init panic=-1"
 if [ "$PROFILE" != "release" ]; then
@@ -88,6 +71,8 @@ esac
 if [ -n "${KERNEL_APPEND_EXTRA:-}" ]; then
   KERNEL_APPEND="$KERNEL_APPEND $KERNEL_APPEND_EXTRA"
 fi
+SV_EXTRA=(); [ -n "$SV_ARGS" ] && read -r -a SV_EXTRA <<< "$SV_ARGS"
+QEMU_EXTRA=(); [ -n "$QEMU_EXTRA_ARGS" ] && read -r -a QEMU_EXTRA <<< "$QEMU_EXTRA_ARGS"
 QEMU_CMD=("$QEMU"
   -M virt,uvm-proxy=on,gic-version=3,memory-backend=ram
   -object "memory-backend-file,id=ram,size=256M,mem-path=$RAM,share=on"
@@ -96,19 +81,48 @@ QEMU_CMD=("$QEMU"
   -append "$KERNEL_APPEND"
   -serial "file:$UART" -display none -monitor none
   -global "axi-proxy.shm-path=$SHM")
-if [ -n "$QEMU_EXTRA_ARGS" ]; then
-  # shellcheck disable=SC2206
-  QEMU_CMD+=($QEMU_EXTRA_ARGS)
-fi
+if [ "${#QEMU_EXTRA[@]}" -gt 0 ]; then QEMU_CMD+=("${QEMU_EXTRA[@]}"); fi
 printf '%q ' timeout "$TIMEOUT" "${QEMU_CMD[@]}" > "$WORK/qemu.argv"
+SUP_ARGS=(--name "linux-dma"
+  --sv-cmd "$SIMV" --sv-log "$SVLOG"
+  --sv-ready-marker "bridge ready" --ready-timeout 15)
+for a in +DPI_SHM="$SHM" +DPI_RAM="$RAM" +DPI_RAM_BASE=40000000 +DPI_RAM_SIZE=10000000 "${SV_EXTRA[@]}"; do
+  SUP_ARGS+=(--sv-arg="$a")
+done
+SUP_ARGS+=(--qemu-cmd "$QEMU" --qemu-log "$QEMULOG"
+  --overall-timeout "$TIMEOUT" --exit-grace 3 --sv-exit-action wait
+  --qemu-exit-action terminate-sv --drain-ms 100 --meta-file "$META" --shm "$SHM")
+for ((i=0; i<${#QEMU_CMD[@]}; i++)); do
+  [ "$i" = 0 ] && continue
+  SUP_ARGS+=(--qemu-arg="${QEMU_CMD[$i]}")
+done
 set +e
-timeout "$TIMEOUT" "${QEMU_CMD[@]}"
-QRC=$?
+python3 "$REPO_ROOT/scripts/sim_supervisor.py" "${SUP_ARGS[@]}" > "$WORK/supervisor.log" 2>&1
+SUPRC=$?
 set -e
+readarray -t META_VALS < <(python3 - "$META" <<'PYM'
+import json, sys
+try: m = json.load(open(sys.argv[1]))
+except Exception: m = {}
+print(m.get("status", "FAIL"))
+print(m.get("reason", "no_meta"))
+print(m.get("qemu_rc", "None"))
+print(m.get("sv_rc", "None"))
+PYM
+)
+MSTATUS="${META_VALS[0]:-FAIL}"; MREASON="${META_VALS[1]:-no_meta}"
+QRC="${META_VALS[2]:-1}"; SVRC="${META_VALS[3]:-None}"
+if [ "$SUPRC" != 0 ] || [ "$MSTATUS" != PASS ] || [ "$QRC" != 0 ]; then
+  QRC="${QRC:-1}"; [ "$QRC" = 0 ] && QRC=1
+fi
+cat "$WORK/supervisor.log"
 
 mkdir -p "$LOGDIR"
-cp "$UART" "$LOGDIR/uart.log"
-cp "$SVLOG" "$LOGDIR/sv.log"
+cp "$UART" "$LOGDIR/uart.log" 2>/dev/null || true
+cp "$SVLOG" "$LOGDIR/sv.log" 2>/dev/null || true
+cp "$QEMULOG" "$LOGDIR/qemu.log" 2>/dev/null || true
+cp "$WORK/supervisor.log" "$LOGDIR/supervisor.log" 2>/dev/null || true
+cp "$META" "$LOGDIR/supervisor-meta.json" 2>/dev/null || true
 cp "$WORK/qemu.argv" "$LOGDIR/qemu.argv.txt"
 printf 'VCPUS=%s\nPROFILE=%s\nKERNEL_IMAGE=%s\nDTB=%s\nINITRAMFS=%s\nSV_ARGS=%s\nEXPECT_THREADS=%s\nEXPECT_SCENARIO=%s\nEXPECT_INJECTION=%s\nEXPECT_XCORE_ROUNDS=%s\n' \
   "$VCPUS" "$PROFILE" "$KERNEL_IMAGE" "$DTB" "$INITRAMFS" "$SV_ARGS" "$EXPECT_THREADS" "$EXPECT_SCENARIO" "$EXPECT_INJECTION" "$EXPECT_XCORE_ROUNDS" > "$LOGDIR/run-meta.txt"
@@ -141,5 +155,6 @@ if [ "$QRC" != "0" ] || [ "$VRC" != "0" ]; then
   cat "$SVLOG" >&2 || true
   exit 1
 fi
+printf 'QEMU_RC=%s SV_RC=%s REASON=%s\n' "$QRC" "$SVRC" "$MREASON" > "$LOGDIR/run-meta.txt"
 echo "LINUX-DMA-01: PASS (qemu_rc=$QRC mode=$CHECK_MODE)"
 grep -E "vcore-opentitan-dma|VCORE_DMA_SELFTEST|registered dmaengine|dmatest:|VCORE_DMA_TEST|VCORE_LINUX_INIT|latency_stats|irq ->" "$UART" "$SVLOG" | tail -80 || true

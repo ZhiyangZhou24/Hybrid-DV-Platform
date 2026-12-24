@@ -1,0 +1,2 @@
+ccflags-y += -Wall -Wextra
+obj-m += bidir_axi_dma.o

@@ -6,7 +6,11 @@
 `timescale 1ns/1ps
 module axi_backend_fault_tb;
   logic aclk = 1'b0, aresetn = 1'b0;
-  always #2 aclk = ~aclk;
+  logic clk_gate = 1'b0;
+  always begin
+    #2;
+    if (!clk_gate) aclk = ~aclk;
+  end
   localparam int AW = 64, DW = 64, IW = 4;
   logic [IW-1:0] awid, bid, arid, rid;
   logic [AW-1:0] awaddr, araddr;
@@ -49,7 +53,23 @@ module axi_backend_fault_tb;
     .mmio_enable(1'b0), .timeout_cycles(timeout_cycles)
   );
 
+  string gate_file;
+  bit gate_wait_active;
+  function automatic bit file_exists(input string path);
+    int fd;
+    fd = $fopen(path, "r");
+    if (fd != 0) begin
+      $fclose(fd);
+      return 1'b1;
+    end
+    return 1'b0;
+  endfunction
   int errors;
+  longint unsigned cycles;
+  always_ff @(posedge aclk or negedge aresetn) begin
+    if (!aresetn) cycles <= 0;
+    else cycles <= cycles + 1;
+  end
   task automatic check(input bit cond, input string msg);
     if (!cond) begin errors++; $display("AXI_BACKEND_FAULT_ERROR: %s", msg); end
   endtask
@@ -57,7 +77,10 @@ module axi_backend_fault_tb;
   initial begin
     string shm; int ret; int tc;
     shm = "/dev/shm/uvm_bridge";
+    gate_file = "";
     void'($value$plusargs("DPI_SHM=%s", shm));
+    void'($value$plusargs("GATE_FILE=%s", gate_file));
+    gate_wait_active = (gate_file.len() != 0);
     ret = $value$plusargs("TIMEOUT_CYCLES=%d", tc); if (ret == 0) tc = 0;
     timeout_cycles = tc;
     errors = 0;
@@ -79,18 +102,32 @@ module axi_backend_fault_tb;
     @(negedge aclk); arvalid = 1;
     do @(posedge aclk); while (!(arvalid && arready));
     @(negedge aclk); arvalid = 0;
+    if (gate_file.len() != 0) begin
+      /* Wait until the backend has actually published the reverse request,
+       * then freeze the AXI clock so timeout_cycles cannot advance until the
+       * external harness has verified the peer exited naturally and released
+       * the gate file. */
+      wait (brq >= 32'd1);
+      @(negedge aclk);
+      clk_gate = 1'b1;
+      $display("AXI_BACKEND_FAULT_WAIT_GATE brq=%0d", brq);
+      while (!file_exists(gate_file)) #10000;
+      clk_gate = 1'b0;
+      gate_wait_active = 1'b0;
+    end
     // Wait for sticky frontend fault; must not produce normal R response.
     wait (fault === 1'b1);
     check(rvalid === 1'b0 && bvalid === 1'b0, "fault produces no normal B/R");
     check(arready === 1'b0 && awready === 1'b0 && wready === 1'b0, "fault blocks channels");
     check(brq >= 32'd1, "backend request was submitted once");
     if (errors == 0)
-      $display("AXI_BACKEND_FAULT: PASS timeout_cycles=%0d", tc);
+      $display("AXI_BACKEND_FAULT: PASS timeout_cycles=%0d cycles=%0d", tc, cycles);
     else
       $display("AXI_BACKEND_FAULT: FAIL errors=%0d", errors);
     $finish;
   end
   initial begin
+    if (gate_wait_active) wait (!gate_wait_active);
     #500ms;
     $fatal(1, "AXI_BACKEND_FAULT watchdog timeout");
   end

@@ -1,4 +1,40 @@
-# TODO / 优先级（2026-12-17）
+# TODO / 平台核心接口优先（2026-12-24）
+
+## 当前工作状态 · CORE R6+R7 合并复审后
+
+截至 2026-12-24，`feature/bidirectional-axi` 的 HEAD 为 Sprint 2 封存标签 `hdvp-axi-sprint2`（`a367d8f`）。Sprint 3 和 CORE 改动仍在工作树，尚未提交或正式封存。**真实双实例在途隔离通过，下一步先统一平台配置，再扩展通用接口和多路 IRQ。** 当前排期以本节为准。
+
+### 已验证范围与待验项
+
+| 任务 | 当前结论 | 复跑入口 |
+|---|---|---|
+| CORE-01 进程管理 | 24/24。进程组回收、整体截止时间和调度延迟负例通过。Guest 提前关机、并行实例及立即重跑通过 | `make axi-core-process-test axi-linux-early-exit-test` |
+| CORE-02 / AXI-09 | 嵌套反向服务、队列满、背压、在途复位、旧响应隔离及新会话重启通过。旧响应永久丢失时对应 ID 仍会保留，耗尽后返回 SLVERR | `make axi-core-test axi-concurrency-check` |
+| CORE-03 / AXI-10 | 单 IRQ 版 qemu_soc、扁平端口、SV interface 接线示例及 MMIO 白名单验证通过。SoC 测试 DUT 与原生 DMA 已复用组件 | `make axi-soc-test axi-soc-mmio-test axi-example-test` |
+| CORE-04 | **BLOCKED**。时间零启动和静态检查通过，真实 VCS 编译、DPI 链接、UVM 运行待有工具和许可的环境验收 | `VCS_REQUIRE=1 make axi-vcs-test` |
+| AXI-11 | 裸机和 Linux 已跑通 MMIO、DDR → 本地 SRAM → DDR、数据及 IRQ 校验。作为 P1 兼容回归保留 | `make axi-example-test axi-linux-test` |
+| AXI-18 / CORE-R5-01 | 真实双实例 17/17。双方 AW/W 已握手且 B 未返回，终止 A 并确认回收后才放行 B。B 新增反向 AR/R、正向 B/AR/R 和 IRQ 起落，结果为 `0xCCCCCCCC`，A 重启通过 | `make axi18-real-multi-test` |
+| AXI-18 / CORE-R5-02 | 隔离测试 60/60。常规文件会话 xattr 和 socket 硬链接保护通过，原始同 inode 重建探针在线、离线均返回 CONFLICT。备份文件另见 P1 | `make axi-instance-isolation-test` |
+
+核心入口 `make axi-core-check` 可独立于 Linux 内核资产运行。综合回归用 `make axi-sprint3-check`。PI 合并矩阵 **16 PASS + 1 BLOCKED**，VCS/UVM 单列。独立复审复跑了真实双实例、实例隔离和同 inode 探针。
+
+工作区相对仓库根的复审记录为 `../reviews/HDVP-AXI-CORE-R6R7.md`，证据目录为 `../evidence/regression/hdvp-axi-core-r6r7-20261224-nnXoBg/`。合并 Manifest 共 405 项，SHA-256 为 `b3e37ddf8ba0816b142c1456f73ee302ca2524fd18d404bd90fc7f3af0eb10dd`。该快照对应本次 TODO 更新前的工作树。
+
+### P0 · 下一阶段平台核心开发
+
+- [ ] **统一配置源**。先盘点 `platform/address-map.json`、生成脚本与各启动入口的硬编码。统一 CPU 数量、RAM、MMIO 窗口、AXI 参数、IRQ 和实例资源，派生 QEMU、C、SV、DTS 配置。验证默认配置兼容、第二套配置端到端一致，以及冲突和越界配置在启动前被拒绝。
+- [ ] **通用接口与多 DUT 接入**。保留扁平端口，完善 M_AXI、S_AXI、IRQ、Clock、Reset 的 interface 模板和接入指南。用同一启动入口仅切换配置及 SV 接线，分别运行 SoC 测试 DUT 和原生 DMA，核对地址、响应、IRQ 与复位。
+- [ ] **AXI-19 多路 IRQ**。从单 IRQ 兼容配置扩展到可配置 SPI 映射，验证独立及并发触发、屏蔽、重复触发、逐路清除和复位，确认其他线路及实例不受影响。
+- [ ] **CORE-04 真实验收**。在 VCS 环境记录版本、命令和逐例结果，核对双向事务、IRQ、复位和退出。
+
+### P1 · 资源可靠性与性能
+
+- [ ] **CORE-R6R7-01 备份清理误删**。已删除的 `.bak` 路径若被同 inode 新文件复用，在线和离线清理仍可能误删。仅回收可证明属于当前会话的残留备份，归属不明时保留并报告冲突。用 `PYTHONPATH=scripts python3 -B ../reviews/core-r6r7-backup.py` 验证，补充真实残留未变及被替换两类对照。
+- [ ] **AXI-20 性能基准**。以固定工作量记录 MMIO 延迟分位数、DMA 吞吐量、SV 周期及宿主机运行时间。根据实测瓶颈安排 AXI-12 至 AXI-17。
+
+### P2 · 示例驱动专项
+
+- [ ] **S3-R4-01** 记录为 Linux 示例驱动已知问题。完成 IRQ 若在 quiesce 返回后、fault 置位前到达，后续请求可能持续返回 EBUSY。后续修复时覆盖超时和信号两条路径。驱动专项、KASAN、Lockdep 和极端生命周期压力按需执行，单独跟踪，不阻塞平台核心验收。
 
 ## 当前目标（不变量）
 
@@ -11,11 +47,11 @@
 
 ## 2026-12-23 · HDVP-AXI 双向 AXI 接口路线图
 
-状态：**Sprint 1（AXI-01、AXI-02、AXI-06）已于 2026-12-24 按独立复审 R3 验收并封存为 `hdvp-axi-sprint1`**；**Sprint 2（AXI-03、AXI-04、AXI-05、AXI-07、AXI-08）已于 2026-12-24 按独立复审 R4 验收并封存为 `hdvp-axi-sprint2`**；AXI-09/10/11 及 Sprint 3/后续架构任务保持开放。首个交付目标是让一个原生 AXI DUT 同时接受 QEMU CPU 的寄存器访问，并主动访问 QEMU RAM 和获准的 MMIO。接入第二个 DUT 时只改地址配置和 SV 连线，复用同一套 QEMU 代理、DPI 和协议检查器。
+状态：**Sprint 1（AXI-01、AXI-02、AXI-06）已于 2026-12-24 按独立复审 R3 验收并封存为 `hdvp-axi-sprint1`**；**Sprint 2（AXI-03、AXI-04、AXI-05、AXI-07、AXI-08）已于 2026-12-24 按独立复审 R4 验收并封存为 `hdvp-axi-sprint2`**；Sprint 3（AXI-09、AXI-10、AXI-11）已完成 CORE R6+R7 合并复审，分项状态见顶部。首个交付目标是让一个原生 AXI DUT 同时接受 QEMU CPU 的寄存器访问，并主动访问 QEMU RAM 和获准的 MMIO。接入第二个 DUT 时只改地址配置和 SV 连线，复用同一套 QEMU 代理、DPI 和协议检查器。
 
 ### 接口边界与现有实现
 
-端口方向以拟议的 `qemu_soc` 为准。QEMU 负责系统地址空间和事务语义，SV BFM 负责 AXI 信号与时钟。保留 vCPU 执行核心，建模精度从 SV 握手开始。普通 CPU 访存无法推断真实 CPU 的缓存、突发、乱序或逐周期时序。
+端口方向以现有 `qemu_soc` 为准。QEMU 负责系统地址空间和事务语义，SV BFM 负责 AXI 信号与时钟。保留 vCPU 执行核心，建模精度从 SV 握手开始。普通 CPU 访存无法推断真实 CPU 的缓存、突发、乱序或逐周期时序。
 
 ```text
 QEMU CPU → 代理窗口 → 正向队列 → M_AXI → SV 互连 → CSR / 本地 SRAM
@@ -42,11 +78,13 @@ QEMU GIC ← IRQ 桥 ← DUT 完成或错误中断
 - [x] **AXI-06 异步 DPI**（Sprint 1 首版已验收，tag `hdvp-axi-sprint1`）。将反向请求拆成 try_submit、poll_response 和状态查询。单一队列所有者管理 seq。忙时返回未接收，禁止重复发布，禁止在 DPI 内等待或休眠。保留阻塞 API 兼容旧用例，同槽禁止两种调用者并用。延迟响应时检查仿真时钟、IRQ 和正向事务继续推进。Sprint 2 通用 AXI Slave BFM 必须只使用非阻塞反向接口。
 - [x] **AXI-07 事务后端**（Sprint 2 已验收，tag `hdvp-axi-sprint2`；MOCK/QEMU 后端通过；DIRECT_RAM 保留到 AXI-15）。复用 reverse_tick 和 address_space_rw。先验证小端 RAM，再验证允许的 PL011 寄存器。非零写掩码首版仅允许完整覆盖目标宽度，零掩码不产生写副作用。禁止对 MMIO 做隐式拆分、读改写、合并或超时重试。校验访问次数和实际宽度。
 - [x] **AXI-08 权限与错误**（Sprint 2 已验收，tag `hdvp-axi-sprint2`；策略与 QEMU 侧独立校验通过；完整权限/多端口扩展仍开放）。QEMU 端按窗口校验整个访问范围、方向和宽度，反向 MMIO 默认关闭，显式放行。未映射或禁止访问返回 DECERR，设备失败或不支持的传输返回 SLVERR，保留旧接口错误码兼容表。传输超时或序号失配使会话失效，隔离迟到响应。
-- [ ] **AXI-09 并发与复位**。保留正向等待释放 BQL、主循环独立服务反向请求的机制。定向测试 CPU 写 START 后暂缓 B，DUT 先反向读取描述符，再完成 B。覆盖 CPU 暂停、多核竞争、队列满、慢响应、在途复位和对端退出。分别记录宿主超时和 SV 周期，检查无死锁、无重复提交、无跨会话响应。
-- [ ] **AXI-10 统一组件**。新增 qemu_soc.sv，暴露 M_AXI、S_AXI、IRQ、时钟和复位。分离事务与 UVM 配置，提供独立 SV 和 UVM 接线示例。首版沿用单 IRQ，明确定义复位期间停止接收和在途事务处置规则。
-- [ ] **AXI-11 第三个参考 DUT**。新增 examples/bidirectional_axi，使用最小原生 AXI DMA。先跑裸机，再接 Linux。CPU 写 DDR 描述符并配置 CSR，DMA 读 DDR 到本地 SRAM，CPU 经 M_AXI 校验，DMA 写回 DDR 后触发 IRQ，软件校验完成状态。另设独立 MMIO 读写测试，避免把 RAM 通过当作设备访问通过。
+- [x] **AXI-09 并发与复位**（Sprint 3 R3 完善：peer_exit 同步 gate + 4 个负对照通过；`make axi-concurrency-check` 覆盖 nested/CPU WFI 立即+延迟/2-vCPU/paused QEMU/full+wrap/17 reset/timeout+abort/wrong-seq/peer exit；见 `docs/axi-concurrency.md`）。保留正向等待释放 BQL、主循环独立服务反向请求的机制。定向测试 CPU 写 START 后暂缓 B，DUT 先反向读取描述符，再完成 B。覆盖 CPU 暂停、多核竞争、队列满、慢响应、在途复位和对端退出。分别记录宿主超时和 SV 周期，检查无死锁、无重复提交、无跨会话响应。
+- [~] **AXI-10 统一组件**（Sprint 3 R3：`qemu_soc.sv`、`make axi-soc-test`、`examples/qemu_soc/`、`docs/qemu-soc.md`；单 IRQ 版已通过复审，配置化接入待扩展）。新增 qemu_soc.sv，暴露 M_AXI、S_AXI、IRQ、时钟和复位。分离事务与 UVM 配置，提供独立 SV 和 UVM 接线示例。首版沿用单 IRQ，明确定义复位期间停止接收和在途事务处置规则。
+### P1 · 参考 DUT
 
-### P1 · 扩展与性能
+- [~] **AXI-11 第三个参考 DUT**（Sprint 3 R4：裸机 + Linux 端到端 + 可靠性修复：DMA/IRQ 状态机、信号/持续 BUSY/迟到 IRQ、MMIO start 约束、kref 持 fd/传输中解绑与重绑；release/KASAN/Lockdep 三配置通过 `make axi-linux-test`；`docs/axi-example.md`）。新增 examples/bidirectional_axi，使用最小原生 AXI DMA。先跑裸机，再接 Linux。CPU 写 DDR 描述符并配置 CSR，DMA 读 DDR 到本地 SRAM，CPU 经 M_AXI 校验，DMA 写回 DDR 后触发 IRQ，软件校验完成状态。另设独立 MMIO 读写测试，避免把 RAM 通过当作设备访问通过。
+
+### 扩展与性能（优先级见顶部）
 
 - [ ] **AXI-12 ABI v4**。基于 P0 实测瓶颈决定启用时机。独立双向请求和响应队列，定义版本协商、端序、内存序、信用、重启代次、IRQ 与同步事件。保留 v3 回归。
 - [ ] **AXI-13 Burst**。定义 payload 池及回收时机，先支持 RAM INCR，再评估 FIXED、WRAP。逐拍验证 WSTRB、WLAST、RLAST、4 KiB 边界和中途错误。MMIO 默认保持单拍。
@@ -54,7 +92,7 @@ QEMU GIC ← IRQ 桥 ← DUT 完成或错误中断
 - [ ] **AXI-15 直接 RAM 后端**。仅显式授权的共享 RAM 可直访，MMIO 始终走事务路径。按 H02 定义 CPU/DMA 所有权、屏障、取消排空和复用条件，禁止静默旁路权限检查。
 - [ ] **AXI-16 差分验证**。两种后端使用相同种子、数据、地址和同步点，比较字节内容、错误码、IRQ 和完成顺序。未同步竞争单独诊断，不能据此认定原子性。
 - [ ] **AXI-17 多端口**。引入端口级路由与公平仲裁，覆盖相同 ID、响应归属和慢端口隔离。复用 H05–H09 的双主端竞争验证。
-- [ ] **AXI-18 实例隔离**。提前与 H01 合并执行，作为并行回归前置项。独立 bridge、RAM、日志和 socket 路径。验证同名冲突拒绝、异常退出及另一实例数据不受影响。
+- [~] **AXI-18 实例隔离**。双实例业务验收通过，剩余备份清理问题见 CORE-R6R7-01。独立 bridge、RAM、日志和 socket 路径。验证同名冲突拒绝、异常退出及另一实例数据不受影响。
 - [ ] **AXI-19 IRQ/GPIO**。配置 SPI 映射、电平和边沿语义，验证屏蔽、重复触发、清除及复位。
 - [ ] **AXI-20 时间和性能**。与 H04 共用工作量，记录吞吐、延迟分位数、队列水位、SV 周期和宿主 CPU 时间。分别比较异步前后、两种后端及同步模式。
 
@@ -66,11 +104,11 @@ QEMU GIC ← IRQ 桥 ← DUT 完成或错误中断
 
 **Sprint 2 验收状态（2026-12-24）**：AXI-03/04/05/07/08 首版已按 Codex 独立复审 R4 通过并封存为 annotated tag `hdvp-axi-sprint2`；实现见 `docs/axi-interface.md`、`docs/axi-master.md`、`docs/axi-slave.md`、`docs/axi-backend.md`、`docs/axi-error-policy.md`、`docs/axi-verification-plan.md`，新增 `make axi-interface-check/axi-master-test/axi-slave-test/axi-backend-test/axi-bidir-test/axi-random-test/axi-sprint2-check`；真实 QEMU AXI2-BIDIR-001 五通道闭环、R4 新增跨 master_id/连续 abort/ID 耗尽回绕 17 场景通过；MMIO 默认关闭且 QEMU/SV 双侧 opt-in 仅允许白名单 PL011 UARTIBRD；R4 验收证据见 `/data/zhiyang/hybrid_dv_plat/evidence/regression/hdvp-axi-sprint2-r4-20261224-rwWKjf/`。VCS/UVM 与 AXI-09/10/11 未纳入本次验收，Sprint 3 继续推进 AXI-09/10/11。
 
-### P0 签收条件
+### P0 平台核心签收条件
 
 1. 记录配置、源码及子模块版本、命令、随机种子、超时和逐例结果。用独立字节级参考模型核对数据，以握手和提交计数证明无丢失、重复及意外旁路。
 2. 正向 CSR/SRAM、反向 RAM/MMIO、嵌套访问、拒绝访问、背压和复位均有可复现用例。波形或事件序列须证明反向请求在正向响应前完成。
-3. 关闭新功能后原有桥接、DMA、路由、SRAM 和 Linux 回归保持通过。分别记录 Verilator 与 VCS/UVM 结果，缺少工具或许可证时标记 BLOCKED。现有 make check 仅覆盖主机基础检查。
+3. 关闭新功能后原有桥接、DMA、路由和 SRAM 核心回归保持通过。Linux 示例按 P1/P2 单列。分别记录 Verilator 与 VCS/UVM 结果，缺少工具或许可证时标记 BLOCKED。现有 make check 仅覆盖主机基础检查。
 4. 更新系统导览、配置示例和接入指南。P0-H 双主端仲裁、ABI v4 和性能优化各自独立验收。
 
 ## 2026-12-22 访存模型优化提案
@@ -117,7 +155,7 @@ QEMU GIC ← IRQ 桥 ← DUT 完成或错误中断
   - [ ] handshake（lsio/ctn/sys 模型）、alert/CSR common、SV 侧 TL-UL 访问计数/checker、
     完整 stress/digest/seed 输出、`dma_mem_enabled`。
 
-## 当前阶段待办（按优先级）
+## 历史阶段待办（优先级以顶部排期为准）
 
 ### P0：性能基准与分层 case 基础设施
 - [x] `sim/perf` runner（固定工作量、自终止、分别采集 simv/QEMU CPU、中位数/IQR、JSON 报告）
