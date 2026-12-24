@@ -9,10 +9,11 @@
 ## 双向 AXI（Sprint 1 契约）
 
 - [bidirectional-axi.md](bidirectional-axi.md) 定义第一轮 M_AXI/S_AXI 端口、地址（正向 proxy offset / 反向系统物理地址）、字节通道、错误/复位/超时、能力协商与 AXI-06 非阻塞反向 API；地址表由 `platform/address-map.json` 生成，见 [address-map.md](address-map.md)。
+- Sprint 2 通用双向 AXI BFM：[axi-interface.md](axi-interface.md)、[axi-master.md](axi-master.md)、[axi-slave.md](axi-slave.md)、[axi-backend.md](axi-backend.md)、[axi-error-policy.md](axi-error-policy.md)、[axi-verification-plan.md](axi-verification-plan.md)。
 
 ## P0-F 更新
 
-默认保持异步。可选 [时间观测](time-observe.md)、[单核量子同步](quantum-sync.md)、[故障保护](quantum-faults.md) 与[时间精度验收](quantum-timing.md)。当前 32 项 DPI 声明（Sprint 1 AXI-06 新增 4 项非阻塞反向 API；见 [bidirectional-axi.md](bidirectional-axi.md)）。后文的 24 项记录为升级前历史基线。
+默认保持异步。可选 [时间观测](time-observe.md)、[单核量子同步](quantum-sync.md)、[故障保护](quantum-faults.md) 与[时间精度验收](quantum-timing.md)。当前 33 项 DPI 声明（Sprint 1 AXI-06 新增 4 项非阻塞反向 API；Sprint 2 新增 `dpi_bridge_reverse_set_mmio` 显式 MMIO opt-in 配置，共享 ABI v3 布局不变；见 [bidirectional-axi.md](bidirectional-axi.md)、[axi-backend.md](axi-backend.md)）。后文的 24 项记录为升级前历史基线。
 
 [反向访问](reverse-access.md) 启用时，设备槽 7 由 SV 发请求、QEMU 主循环响应。普通正向 MMIO 仍走槽 0。默认使用共享 RAM 的 OpenTitan DMA 可按 [地址路由说明](dma-routing.md) 启用 QEMU RAM、设备寄存器与 4 KiB SV 本地存储。源机实测及后续任务见[项目首页](../README.md)。
 

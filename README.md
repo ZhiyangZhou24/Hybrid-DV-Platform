@@ -54,6 +54,20 @@ scripts/verify-workspace.sh --full       # 另跑 L0/validator/DMA-QEMU/Linux-de
 
 ## 文档索引
 
-[系统导览](docs/overview-guide.md) · [双向 AXI 契约](docs/bidirectional-axi.md) · [地址表](docs/address-map.md) · [ABI v3](docs/abi-v3.md) · [DMA + SRAM](docs/dma-sram.md) · [地址路由](docs/dma-routing.md) · [Linux 驱动](linux-driver/README.md) · [P0-G Linux 验收](docs/p0g-linux-driver.md) · [KDMA-14/15 报告](docs/kdma14-15-report.md) · [TODO](docs/TODO.md)
+[系统导览](docs/overview-guide.md) · [双向 AXI 契约](docs/bidirectional-axi.md) · [AXI 接口](docs/axi-interface.md) · [AXI Master](docs/axi-master.md) · [AXI Slave](docs/axi-slave.md) · [AXI Backend](docs/axi-backend.md) · [AXI 错误策略](docs/axi-error-policy.md) · [AXI 验证计划](docs/axi-verification-plan.md) · [地址表](docs/address-map.md) · [ABI v3](docs/abi-v3.md) · [DMA + SRAM](docs/dma-sram.md) · [地址路由](docs/dma-routing.md) · [Linux 驱动](linux-driver/README.md) · [P0-G Linux 验收](docs/p0g-linux-driver.md) · [KDMA-14/15 报告](docs/kdma14-15-report.md) · [TODO](docs/TODO.md)
 
 第三方代码各自遵循上游许可证。主项目尚未指定发布许可证；公开发布前请确认代码、补丁、历史文档和测试样本的分发权限。
+
+
+## Sprint 2 AXI 快速验证
+
+```bash
+source ./env.sh
+make axi-interface-check
+make axi-master-test
+make axi-slave-test
+make axi-backend-test
+make axi-bidir-test
+make axi-random-test
+make axi-sprint2-check
+```

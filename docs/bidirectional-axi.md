@@ -1,7 +1,8 @@
 # HDVP 双向 AXI 接口契约（Sprint 1 / AXI-01 / AXI-02 / AXI-06）
 
 日期：2026-12-23
-状态：Sprint 1 首版实现与回归契约（ABI v3 单拍、单端口、每方向最多一笔）。
+状态：Sprint 1（AXI-01/02/06）已验收并封存为 tag `hdvp-axi-sprint1`；Sprint 2（AXI-03/04/05/07/08）首版实现已加入，待独立复审。本页保留第一轮接口/API 契约；参数化接口、通用主从 BFM、backend 与错误策略见以下 Sprint 2 文档：
+[axi-interface.md](axi-interface.md)、[axi-master.md](axi-master.md)、[axi-slave.md](axi-slave.md)、[axi-backend.md](axi-backend.md)、[axi-error-policy.md](axi-error-policy.md)、[axi-verification-plan.md](axi-verification-plan.md)。
 配置权威：`platform/address-map.json`；生成物：`shared/hdvsoc_address_map.h`、`sim/guest/hdvsoc_address_map.h`、`sim/sv/hdvsoc_address_map.svh`、`docs/generated/hdvsoc-address-map.dtsi`、`docs/address-map.md`。
 
 ## 1. 首版支持范围与不兼容配置
@@ -106,6 +107,17 @@ int dpi_bridge_reverse_abort(unsigned long long seq);
 - **反向超时**：阻塞 API 1..60000ms；异步调用者负责判定超时并调用 `abort`。超时/序号错/环满/发布失败/非法响应均为传输故障，置 session fault；不重试可能有副作用的访问。
 - **退出/异常**：任一端退出后，另一端检测 fault/取消并停止；不得继续使用旧 shm 或旧 simv/QEMU 组合（ABI v3 必须两侧同时重编）。
 
+## 4.1 Sprint 2 通用五通道 BFM 扩展
+
+Sprint 2 在不改变 ABI v3 布局、不启用 ABI v4/Burst/多 outstanding 的前提下，提供面向任意 RTL DUT 的通用接口：
+
+- **AXI-03**：`sim/sv/axi_if.sv` 参数化 `ADDR_WIDTH=32/64`、`DATA_WIDTH=64`（其他宽度明确拒绝）、`ID_WIDTH=1..8`、`STRB_WIDTH=DATA_WIDTH/8`；拥有五个通道完整信号、modport 和 QEMU sideband `master_id/attr`；32-bit 高地址显式 DECERR，无静默截断；64-bit 覆盖 4 GiB 上下边界与溢出检查。
+- **AXI-04**：`qemu_axi_master.sv` = 可复用 `axi_master_bfm` + 桥接适配器；独立 AW/W 握手与各通道背压，严格 VALID payload 稳定，支持 narrow 1/2/4/8B、合法 WSTRB、SLVERR/DECERR、ID/RLAST 检查；保留 debug/finish 页优先截获；支持 proxy offset 与配置化 system-physical/base 转换和溢出检查；不自动重发 MMIO。复位语义完备：B/R 握手当拍捕获真实响应（第一下降沿复位 completes 实际响应，Q_REPLY 窗口保留）；已启动未完成事务 abort(SLVERR+session fault) 将旧 AXI ID 记入按方向 stale ID bitmap，新请求优先 `master_id` 低位并线性探测避开所有 pending stale ID（`master_id` sideband 不变），连续 abort 可累积多个 stale ID；迟到旧响应在空闲或新事务等待期间丢弃并释放对应 stale bit；若该方向 ID 耗尽则本地 SLVERR 且不发出 AXI 请求（安全阻止复用），排空后可回绕复用；同/跨 `master_id` 连续两读/两写均不被旧响应污染。
+- **AXI-05**：`qemu_axi_slave.sv` = S_AXI 五通道时钟状态机；AW/W 独立缓存（AW 先/W 先/同拍），读写共享单 backend/reverse 槽轮的轮询仲裁，保留 ID，B/R 背压稳定；只接受对齐单拍子集；零 WSTRB 无副作用，稀疏掩码 SLVERR 不 RMW；不支持的 burst 正确吸收/返回规定拍数与 RLAST；区分普通总线错误与 sticky 会话 fault；复位清状态且不污染新事务。
+- **AXI-07/08**：`axi_mock_backend.sv`（MOCK）与 `axi_qemu_backend.sv`（QEMU_TRANSACTION，只用非阻塞 DPI）；MMIO 默认关闭，QEMU 属性 `axi-proxy.reverse-mmio=on` 与 SV/DPI 显式 opt-in 双重允许，仅白名单 PL011 UARTIBRD `0x09000024/4B` 读写 full-width；QEMU `reverse_tick` 在 `address_space_rw` 前使用同一生成策略，proxy/GIC/secure/PCIe/越界均拒绝；`dpi_bridge_reverse_set_mmio()` 为进程级显式配置（默认 0），不改变共享内存 ABI 布局。
+- 本阶段仍为事务级 QEMU + 信号级 AXI BFM；不实现 Burst 数据搬运、多 outstanding/乱序、ACE/CHI、Exclusive/Atomic、缓存一致性、SMMU/IOMMU、多 AXI Port；接口/BFM 结构为这些能力保留扩展点。
+- 验证入口：`make axi-interface-check`、`make axi-master-test`、`make axi-slave-test`、`make axi-backend-test`、`make axi-bidir-test`、`make axi-random-test`、`make axi-sprint2-check`；详细矩阵见 [axi-verification-plan.md](axi-verification-plan.md)。
+
 ## 5. 错误码映射
 
 | AXI 响应 | 正向（CPU→SV） | 反向（SV→QEMU） | 备注 |
@@ -129,6 +141,13 @@ make reverse-async           # Verilator 非 UVM + mock peer：嵌套正向 B/�
 make reverse-async-qemu      # 真实 QEMU 裸机 guest + Verilator：CPU START/反向描述符读/正向 B/调试结束页
 make reverse-async-negatives # S1-R1-01/04 负例：wrong START/direction/data/width/WSTRB/early/duplicate + 反例响应
 make axi-sprint1-check       # platform-check + policy-consistency + incremental-deps-test + reverse-transport + reverse-async + reverse-async-qemu + negatives
+make axi-interface-check     # Sprint 2 AXI-03 参数化/非法参数/旧 Verilator 兼容
+make axi-master-test         # Sprint 2 AXI-04 master 协议 + 桥接集成
+make axi-slave-test          # Sprint 2 AXI-05 slave 五通道状态机
+make axi-backend-test        # Sprint 2 AXI-07/08 mock/QEMU backend + MMIO/QEMU侧拒绝/fault
+make axi-bidir-test          # Sprint 2 AXI2-BIDIR-001 真实 QEMU 五通道双向闭环
+make axi-random-test         # Sprint 2 F 随机种子 + 独立字节模型
+make axi-sprint2-check       # 上述 6 项
 make check                   # 原有 C bridge selftest + validator 88
 ```
 
