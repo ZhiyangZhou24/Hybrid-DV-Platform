@@ -7,6 +7,8 @@
 VCS     ?= vcs
 SIMV    ?= simv
 CFLAGS  ?= -std=gnu11 -O2 -I$(CURDIR)/../shared -I$(CURDIR)/bridge
+# Generated address-policy header consumed by dpi_bridge.c (all C/DPI binaries).
+HDVSOC_ADDR_MAP_H := ../shared/hdvsoc_address_map.h
 
 SV_TOP  := sv/tb_top.sv
 SV_SRCS := $(wildcard sv/*.sv sv/*.svh)
@@ -29,7 +31,7 @@ DMA_SV      := sv/axi_if.sv sv/vcore_mmio.svh sv/axi_item.sv sv/axi_master_agent
 PERF_BRIDGE_DIR  := perf/workloads/perf_bridge
 PERF_BRIDGE_SIMV ?= perf_bridge_simv
 PERF_BRIDGE_DEP  := $(PERF_BRIDGE_DIR)/tb_perf_bridge.sv $(C_SRCS) \
-                    bridge/dpi_bridge.h ../shared/bridge_abi.h \
+                    bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H) \
                     sv/cosim_dpi.svh sv/ram_dpi.svh
 
 # bare-metal AArch64 guest (uses clang + lld, no libc)
@@ -42,7 +44,7 @@ PLUSARGS ?=
 
 all: $(SIMV)
 
-$(SIMV): $(SV_SRCS) $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h
+$(SIMV): $(SV_SRCS) $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
 	$(VCS) -full64 -sverilog -ntb_opts uvm -timescale=1ns/1ps -debug_pp \
 		-CFLAGS "$(CFLAGS)" +incdir+sv $(SV_TOP) $(C_SRCS) -o $(SIMV)
 
@@ -54,12 +56,12 @@ smoke: $(SIMV)
 	python3 m2_smoke.py
 
 # AXI slave / DDR responder unit test binary (standalone, no UVM/QEMU)
-$(SIMV_DDR): $(DDR_SRCS) $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h
+$(SIMV_DDR): $(DDR_SRCS) $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
 	$(VCS) -full64 -sverilog -timescale=1ns/1ps -debug_pp -Mdir=csrc_ddr \
 		-CFLAGS "$(CFLAGS)" +incdir+sv sv/ddr_tb.sv $(C_SRCS) -o $(SIMV_DDR)
 
 # OpenTitan DMA DUT smoke test binary (UVM env + DMA RTL + bridges)
-$(SIMV_DMA): $(DMA_SV) $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h $(OT_RTL_LIST)
+$(SIMV_DMA): $(DMA_SV) $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H) $(OT_RTL_LIST)
 	@test -d "$(OT_DIR)/hw/ip/dma" || (echo "ERROR: OT_DIR=$(OT_DIR) is not an OpenTitan checkout"; exit 1)
 	$(VCS) -full64 -sverilog -assert svaext -ntb_opts uvm -timescale=1ns/1ps -debug_pp -Mdir=csrc_dma \
 		-CFLAGS "$(CFLAGS)" +incdir+sv +incdir+$(OT_INC) \
@@ -142,7 +144,7 @@ tests/signal_mock: tests/signal_mock.c bridge/mock_peer.h ../shared/bridge_abi.h
 tests/test_bridge_restart: tests/test_bridge_restart.c ../shared/bridge_client.c ../shared/bridge_client.h ../shared/bridge_abi.h
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -pthread -I$(CURDIR)/../shared -o $@ tests/test_bridge_restart.c ../shared/bridge_client.c
 
-tests/test_bridge_lifecycle: tests/test_bridge_lifecycle.c ../shared/bridge_client.c ../shared/bridge_client.h ../shared/bridge_abi.h bridge/dpi_bridge.c bridge/dpi_bridge.h
+tests/test_bridge_lifecycle: tests/test_bridge_lifecycle.c ../shared/bridge_client.c ../shared/bridge_client.h ../shared/bridge_abi.h bridge/dpi_bridge.c bridge/dpi_bridge.h $(HDVSOC_ADDR_MAP_H)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -pthread -I$(CURDIR)/../shared -Ibridge -o $@ \
 		$< ../shared/bridge_client.c $(C_SRCS)
 
@@ -150,11 +152,11 @@ bridge-restart-test: tests/test_bridge_restart tests/test_bridge_lifecycle
 	./tests/test_bridge_restart
 	./tests/test_bridge_lifecycle
 
-tests/test_abi_negative: tests/test_abi_negative.c bridge/dpi_bridge.c bridge/dpi_bridge.h ../shared/bridge_abi.h
+tests/test_abi_negative: tests/test_abi_negative.c bridge/dpi_bridge.c bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -I$(CURDIR)/../shared -Ibridge -o $@ \
 		tests/test_abi_negative.c $(C_SRCS)
 
-tests/test_abi_order: tests/test_abi_order.c bridge/dpi_bridge.c bridge/dpi_bridge.h ../shared/bridge_abi.h
+tests/test_abi_order: tests/test_abi_order.c bridge/dpi_bridge.c bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -I$(CURDIR)/../shared -Ibridge -o $@ \
 		tests/test_abi_order.c $(C_SRCS)
 
@@ -162,7 +164,7 @@ abi-order-test: tests/test_abi_order
 	./tests/test_abi_order
 
 AXI_PROXY_MT_TEST ?= tests/test_axi_proxy_mt
-$(AXI_PROXY_MT_TEST): tests/test_axi_proxy_mt.c ../shared/bridge_client.c ../shared/bridge_client.h ../shared/bridge_abi.h bridge/dpi_bridge.c bridge/dpi_bridge.h
+$(AXI_PROXY_MT_TEST): tests/test_axi_proxy_mt.c ../shared/bridge_client.c ../shared/bridge_client.h ../shared/bridge_abi.h bridge/dpi_bridge.c bridge/dpi_bridge.h $(HDVSOC_ADDR_MAP_H)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -pthread -I$(CURDIR)/../shared -Ibridge -o $@ \
 		tests/test_axi_proxy_mt.c ../shared/bridge_client.c $(C_SRCS)
 
@@ -170,7 +172,7 @@ axi-proxy-mt-test: $(AXI_PROXY_MT_TEST)
 	./$(AXI_PROXY_MT_TEST)
 
 # QEMU <-> /dev/shm/uvm_ram shared RAM consistency test (uses bridge/test_bridge)
-bridge/test_bridge: bridge/test_bridge.c $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h
+bridge/test_bridge: bridge/test_bridge.c $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -I$(CURDIR)/../shared -o $@ \
 		bridge/test_bridge.c $(C_SRCS)
 
@@ -224,7 +226,7 @@ guest/smp_overlap.elf: guest/smp_overlap.S guest/link.ld
 	$(CC_A64) $(A64_CFLAGS) -c guest/smp_overlap.S -o guest/smp_overlap.o
 	$(LD_LLD) -T guest/link.ld -o guest/smp_overlap.elf guest/smp_overlap.o
 
-tests/smp_responder: tests/smp_responder.c bridge/dpi_bridge.c bridge/dpi_bridge.h ../shared/bridge_abi.h
+tests/smp_responder: tests/smp_responder.c bridge/dpi_bridge.c bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -I$(CURDIR)/../shared -Ibridge -o $@ tests/smp_responder.c $(C_SRCS)
 
 qemu-smp-overlap-test: guest/smp_overlap.elf tests/smp_responder
@@ -276,7 +278,7 @@ clean:
 	rm -rf csrc csrc_ddr csrc_dma csrc_perf_bridge csrc_axi_master csrc_axi_uvm csrc_axi_checker csrc_signal csrc_vcore_sync \
 	       $(SIMV) $(SIMV).daidir $(SIMV_DDR) $(SIMV_DDR).daidir \
 	       $(SIMV_DMA) $(SIMV_DMA).daidir $(PERF_BRIDGE_SIMV) $(PERF_BRIDGE_SIMV).daidir \
-	       bridge/test_bridge tests/test_reverse_transport tests/test_abi_negative tests/test_bridge_restart tests/test_bridge_lifecycle \
+	       bridge/test_bridge tests/test_reverse_transport tests/test_reverse_async tests/test_abi_negative tests/test_bridge_restart tests/test_bridge_lifecycle \
 	       perf/bridge_mock tests/test_abi_order tests/test_axi_proxy_mt tests/signal_mock tests/smp_responder $(SIGNAL_SIMV) $(SIGNAL_SIMV).daidir \
 	       $(AXI_MASTER_SIMV) $(AXI_MASTER_SIMV).daidir $(AXI_UVM_SIMV) $(AXI_UVM_SIMV).daidir $(AXI_CHECKER_SIMV) $(AXI_CHECKER_SIMV).daidir $(VCORE_SYNC_SIMV) $(VCORE_SYNC_SIMV).daidir \
 	       ucli.key vc_hdrs.h *.vpd *.vcd *.fsdb novas.* verdiLog simv.vdb *.diag \
@@ -308,13 +310,25 @@ guest/reverse.elf: guest/start.S guest/reverse.c guest/link.ld
 	$(CC_A64) $(A64_CFLAGS) -c guest/reverse.c -o guest/reverse.o
 	$(LD_LLD) -T guest/link.ld -o $@ guest/reverse_start.o guest/reverse.o
 
-tests/test_reverse_transport: tests/test_reverse_transport.c $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h
+tests/test_reverse_transport: tests/test_reverse_transport.c tests/qemu_bin.h $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
 	$(CC) -std=gnu11 -Wall -Wextra -O2 -I../shared -Ibridge -o $@ $< $(C_SRCS)
+
+tests/test_reverse_async: tests/test_reverse_async.c tests/qemu_bin.h $(C_SRCS) bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
+	$(CC) -std=gnu11 -Wall -Wextra -O2 -I../shared -Ibridge -o $@ tests/test_reverse_async.c $(C_SRCS)
 
 .PHONY: reverse-test
 reverse-test: tests/test_reverse_transport guest/reverse.elf $(SIMV)
 	./tests/test_reverse_transport
 	VCORE_SIMV=$(abspath $(SIMV)) python3 tests/test_reverse.py -v
+
+.PHONY: reverse-transport-test incremental-deps-test
+incremental-deps-test:
+	./tests/test_incremental_deps.sh
+
+reverse-transport-test: tests/test_reverse_transport tests/test_reverse_async
+	@test -n "$${QEMU_BIN:-}" && test -x "$$QEMU_BIN" || { echo "ERROR: set QEMU_BIN to an absolute executable path" >&2; exit 1; }
+	QEMU_BIN="$$(realpath "$$QEMU_BIN")" ./tests/test_reverse_transport
+	QEMU_BIN="$$(realpath "$$QEMU_BIN")" ./tests/test_reverse_async
 
 guest/dma_route.elf: guest/start.S guest/dma_route.c guest/dma_csr.h guest/link.ld
 	$(CC_A64) $(A64_CFLAGS) -c guest/start.S -o guest/start_route.o

@@ -1,0 +1,11 @@
+--- sim/guest/reverse_async.c	2026-12-23 17:46:25.292328899 +0800
++++ /tmp/tmp.VQnPf7e3BA/r/sim/guest/reverse_async.c	2026-12-23 22:22:56.259514894 +0800
+@@ -28,7 +28,7 @@
+ {
+     *(volatile u64 *)RAM_DESC = DESC_VALUE;
+     /* Forward CPU write ("START"): QEMU blocks this vCPU until SV returns B. */
+-    *(volatile u32 *)(PROXY_BASE + 0x90) = 0x1u;
++    *(volatile u32 *)(PROXY_BASE + 0x94) = 0x0u;
+     uart_puts("GUEST_ASYNC_REVERSE_PASS\n");
+     /* Debug/finish page (+0xf004) is intercepted by the SV bridge. */
+     *(volatile u32 *)(PROXY_BASE + 0x0f004) = 0u;

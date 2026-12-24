@@ -41,3 +41,5 @@ ucli.key
 /sim/tests/smp_responder
 /sim/perf/bridge_mock
 /sim/perf_bridge_simv
+/sim/tests/test_reverse_async
+/sim/tests/reverse_async_peer

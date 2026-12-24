@@ -5,8 +5,11 @@
 export OT_DIR ?= $(CURDIR)/third_party/opentitan
 export QEMU_BIN ?= $(CURDIR)/build/qemu/build/qemu-system-aarch64
 export UVM_CACHE_DIR ?= $(CURDIR)/build/cache
+export CC_A64 ?= clang
+export LD_LLD ?= $(shell command -v ld.lld 2>/dev/null || echo ld.lld)
+NEG_OUT ?=
 
-.PHONY: check check-full deps prepare-qemu qemu dma bridge-selftest validator l0 clean
+.PHONY: check check-full deps prepare-qemu qemu dma bridge-selftest validator l0 platform-check policy-consistency incremental-deps-test reverse-transport reverse-async reverse-async-qemu reverse-async-negatives axi-sprint1-check clean
 
 check:
 	$(MAKE) -C sim bridge/test_bridge
@@ -43,6 +46,42 @@ l0:
 	cd sim && python3 tests/run_tests.py --case ABI-SELFTEST-01 --case ABI-NEG-01 \
 		--case ABI-ORDER-01 --case BRIDGE-RESTART-01 --case BRIDGE-LIFECYCLE-01 \
 		--case SMOKE-CHECKS-01 --case AXI-PROXY-MT-01
+
+platform-check:
+	python3 scripts/gen-address-map.py --check
+	python3 sim/tests/test_platform_address.py -v
+
+# Formal dynamic Python/C/SV address-policy consistency (72 vectors) and
+# incremental dependency rebuild proof for every binary using the map header.
+policy-consistency:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	VERILATOR="$(abspath $(VERILATOR))" python3 sim/tests/policy_consistency.py
+
+incremental-deps-test:
+	./sim/tests/test_incremental_deps.sh
+
+# VCS-independent reverse transport regression (HDVP-AXI Sprint 1 / AXI-06):
+# always pass an absolute executable QEMU_BIN and fail immediately if absent.
+reverse-transport:
+	@test -x "$(abspath $(QEMU_BIN))" || { echo "ERROR: QEMU_BIN not executable: $(abspath $(QEMU_BIN)) (set QEMU_BIN or run make qemu)" >&2; exit 1; }
+	$(MAKE) -C sim tests/test_reverse_transport tests/test_reverse_async
+	QEMU_BIN="$(abspath $(QEMU_BIN))" ./sim/tests/test_reverse_transport
+	QEMU_BIN="$(abspath $(QEMU_BIN))" ./sim/tests/test_reverse_async
+
+reverse-async:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/run_reverse_async_verilator.sh
+
+reverse-async-qemu:
+	@test -x "$(abspath $(QEMU_BIN))" || { echo "ERROR: QEMU_BIN not executable: $(QEMU_BIN)" >&2; exit 1; }
+	./sim/run_reverse_async_qemu.sh
+
+reverse-async-negatives:
+	@test -x "$(abspath $(QEMU_BIN))" || { echo "ERROR: QEMU_BIN not executable: $(QEMU_BIN)" >&2; exit 1; }
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/tests/test_reverse_async_qemu_negatives.sh $(if $(NEG_OUT),$(NEG_OUT))
+
+axi-sprint1-check: platform-check policy-consistency incremental-deps-test reverse-transport reverse-async reverse-async-qemu reverse-async-negatives
 
 clean:
 	$(MAKE) -C sim clean
