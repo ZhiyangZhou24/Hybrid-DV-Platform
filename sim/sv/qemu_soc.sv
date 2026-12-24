@@ -222,7 +222,9 @@ module qemu_soc #(
     irq_q = 1'b0;
     irq_dpi_q = 1'b0;
   end
-  always_ff @(posedge aclk or negedge aresetn) begin
+  /* Plain always (not always_ff): the power-up initial block above also
+   * initializes these regs, which VCS rejects for always_ff single-driver. */
+  always @(posedge aclk or negedge aresetn) begin
     if (!aresetn) begin
       irq_meta_q <= 1'b0;
       irq_q <= 1'b0;

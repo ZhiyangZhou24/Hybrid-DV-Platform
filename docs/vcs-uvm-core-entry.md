@@ -1,7 +1,8 @@
 # CORE-04：VCS/UVM 接入入口与独立待验项
 
-本机状态：**BLOCKED**（无 `vcs` 可执行文件、无 VCS license、无 UVM 源码目录）。
-未使用 Verilator 结果替代 VCS/UVM 验收；所有真实 VCS 项在 `sim/vcs/VCS-AXI-CORE-PENDING.md` 独立跟踪。
+状态：**PASS（2026-12-24，真实 VCS/UVM）**。已在 VCS O-2018.09-SP2_Full64 环境完成
+VCS-01..VCS-09 编译/DPI 链接/运行/负向/重复运行验收；未使用 Verilator 结果替代 VCS/UVM 验收。
+逐项结果、环境与证据路径见 `sim/vcs/VCS-AXI-CORE-PENDING.md`。
 
 ## 1. 交付文件
 
@@ -12,7 +13,8 @@
 | `sim/vcs/axi_soc_uvm_tb.sv` | UVM testbench（CORE-R1-03）：独立初始块在仿真时间 0 执行 `uvm_config_db::set` 与 `run_test()`（之前无任何 `#`/`@`/wait）；独立延迟初始化进程执行 attach/reverse enable/`repeat(4)@(posedge aclk)`/enable/`dpi_bridge_ready`，置 `ctrl.init_done` 后打印 `AXI_CORE_UVM_READY`；UVM `run_phase` 在时间 0 启动、保持复位直到 `init_done`，再释放复位并校验双向/IRQ/FINISH/复位/退出 |
 | `sim/vcs/axi_core_vcs_peer.c` | C peer（ABI v3 dev0 + reverse slot）：forward START → M_AXI CSR → DUT reverse S_AXI read → forward B → result 读 → debug FINISH |
 | `sim/vcs/check_uvm_startup_static.py` | CORE-R1-03 静态检查（带 3 项变异自检）：校验 time-zero `config_db`/`run_test` 前无时序控制、延迟初始化/READY/`init_done` 独立进程、编译清单和 DPI 链接命令；即使 VCS 缺失也会运行 |
-| `sim/vcs/verify_vcs_axi_core.sh` | 可复跑入口：先跑静态启动/编译/DPI 检查（失败非零），再检测 VCS/UVM/license；缺失时记录 BLOCKED 与待验项（exit 0；`VCS_REQUIRE=1` 时 exit 2）；存在时编译+运行并校验逐例 marker |
+| `sim/vcs/verify_vcs_axi_core.sh` | 可复跑入口：先跑静态启动/编译/DPI 检查（失败非零），再检测 VCS/UVM；支持 UVM 扁平 `<dir>/uvm_pkg.sv` 与 `<dir>/src/uvm_pkg.sv` 两种布局；真实 VCS 编译/运行并校验严格 marker/UVM 汇总/VCORE_FINISH，保留完整 build/run 日志；`VCS_AXI_CORE_SEED` 可覆写 seed |
+| `sim/vcs/test_vcs_axi_core_negatives.sh` | VCS-07 负向：用真实 VCS 验证缺 marker、错误 seq、peer 强制非零退出时入口非零退出并保留日志 |
 | `sim/vcs/VCS-AXI-CORE-PENDING.md` | 独立待验清单（VCS-01..09：版本、编译/DPI、双向、IRQ、复位、退出、负向、UVM 配置、time-zero/READY 动态确认） |
 
 ## 2. DPI 链接与编译命令
@@ -23,14 +25,16 @@
 
 ```bash
 source env.sh
-UVM_SRC=/path/to/uvm/src VCS_BIN=/path/to/vcs make axi-vcs-test
-# 等价：
+UVM_SRC=/path/to/uvm VCS_BIN=/path/to/vcs make axi-vcs-test
+# 等价（脚本按实际布局选择 UVM_PKG/UVM_INCDIR，支持扁平或 src/ 嵌套布局）：
 vcs -full64 -sverilog -assert svaext -ntb_opts uvm -timescale=1ns/1ps \
-  +incdir+$UVM_SRC/src +incdir+sim/sv +incdir+sim/tests +incdir+sim/vcs \
-  $UVM_SRC/src/uvm_pkg.sv -f sim/vcs/axi_core_vcs.f sim/bridge/dpi_bridge.c \
-  -CFLAGS "-I$PWD/shared -I$PWD/sim/bridge -O2" -o simv
-./simv +DPI_SHM=/tmp/shm +ntb_random_seed=1 +UVM_TESTNAME=axi_core_uvm_test +UVM_VERBOSITY=UVM_LOW &
-cc -std=gnu11 -O2 -Ishared sim/vcs/axi_core_vcs_peer.c -o peer && ./peer /tmp/shm
+  -Mdir=/tmp/csrc +incdir+$UVM_INCDIR +incdir+sim/sv +incdir+sim/tests +incdir+sim/vcs \
+  $UVM_PKG -f sim/vcs/axi_core_vcs.f sim/bridge/dpi_bridge.c \
+  -CFLAGS "-I$PWD/shared -I$PWD/sim/bridge -O2" -o /tmp/simv
+/tmp/simv +DPI_SHM=/tmp/shm +ntb_random_seed=1 +UVM_TESTNAME=axi_core_uvm_test +UVM_VERBOSITY=UVM_LOW &
+cc -std=gnu11 -O2 -Ishared sim/vcs/axi_core_vcs_peer.c -o /tmp/peer && /tmp/peer /tmp/shm
+# 负向验收（真实 VCS）：
+make axi-vcs-negatives
 ```
 
 ## 3. UVM 配置与验收条件
@@ -44,16 +48,15 @@ cc -std=gnu11 -O2 -Ishared sim/vcs/axi_core_vcs_peer.c -o peer && ./peer /tmp/sh
 - 退出：debug FINISH 写 `0xf004` → `finished=1`、`finish_code=0`，UVM objection drop，simv/peer 自然退出 0。
 - 负向：marker 缺失、peer/编译/运行非零时脚本非零。
 
-## 4. 当前 BLOCKED 记录
+## 4. 真实验收结果（2026-12-24）
 
-```
-VCS_AXI_CORE_STATIC: PASS (time-zero config_db/run_test, delayed init/READY init_done handshake, compile list + DPI link)
-VCS_AXI_CORE_STATIC_SELFTEST: PASS (3/3 mutations rejected)
-VCS_AXI_CORE: BLOCKED (vcs executable not found)
-static_checks=VCS_AXI_CORE_STATIC PASS (...)
-pending_items:
-  - VCS version/command/result record (double-direction access, IRQ, reset, exit)
-  - real VCS compile of sim/vcs/axi_core_vcs.f + DPI link (sim/bridge/dpi_bridge.c)
-  - UVM run: axi_core_uvm_tb with uvm_testname=axi_core_uvm_test + axi_core_vcs_peer
-  - per-case result table in sim/vcs/VCS-AXI-CORE-PENDING.md
-```
+VCS `O-2018.09-SP2_Full64` 下 `VCS_REQUIRE=1 make axi-vcs-test` PASS：
+- 编译/DPI 链接：`sim/vcs/axi_core_vcs.f` + `$VCS_HOME/etc/uvm/uvm_pkg.sv` + `sim/bridge/dpi_bridge.c`（纯 SV→C `import "DPI-C"`）。
+- 双向访问：`AXI_CORE_VCS_PEER: PASS forward=3 reverse=1 irq=1 finish=0`；结果 `0x88888888`；`VCORE_FINISH code=0 txns=3`。
+- IRQ/复位/退出：`irq_rises_pre=1 irq_falls_pre=1`；最终 reset 后 `finished=0/irq_level=0` 且无 X；`UVM_ERROR : 0`、`UVM_FATAL : 0`；simv/peer 自然退出 0。
+- 启动时序：`UVM_INFO @ 0: Running test axi_core_uvm_test`、`run_phase start t=0 init_done=0`、`AXI_CORE_UVM_READY t=14000`、`init_done observed at t=18000`。
+- seed 1/2/3 重复运行 PASS；`make axi-vcs-negatives` → `VCS_AXI_CORE_NEGATIVES: PASS (3/3 rejected)`。
+- 证据目录：`/home/joey/workspace/uvm/evidence/regression/hdvp-core04-vcs-20261224-200925-4020/`
+  （`final-seed1..3/`、`negatives/`、`static-startup.log`、`platform-check.log`、
+  `axi-instance-isolation.log`、`axi18-real-multi-test.log`）。
+- 回归：`make axi-instance-isolation-test` 73/73 PASS；`make axi18-real-multi-test` 17/17 PASS。

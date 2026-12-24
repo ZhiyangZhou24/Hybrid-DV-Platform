@@ -9,7 +9,7 @@ export CC_A64 ?= clang
 export LD_LLD ?= $(shell command -v ld.lld 2>/dev/null || echo ld.lld)
 NEG_OUT ?=
 
-.PHONY: check check-full deps prepare-qemu qemu dma bridge-selftest validator l0 platform-check policy-consistency incremental-deps-test reverse-transport reverse-async reverse-async-qemu reverse-async-negatives axi-sprint1-check axi-interface-check axi-master-test axi-slave-test axi-backend-test axi-bidir-test axi-random-test axi-sprint2-check axi-soc-test axi-example-test axi-concurrency-check axi-linux-test axi-sprint3-check axi-soc-mmio-test axi-core-test axi-core-process-test axi-vcs-test axi-core-check axi-linux-early-exit-test axi-instance-isolation-test axi18-real-multi-test clean
+.PHONY: check check-full deps prepare-qemu qemu dma bridge-selftest validator l0 platform-check policy-consistency incremental-deps-test reverse-transport reverse-async reverse-async-qemu reverse-async-negatives axi-sprint1-check axi-interface-check axi-master-test axi-slave-test axi-backend-test axi-bidir-test axi-random-test axi-sprint2-check axi-soc-test axi-example-test axi-concurrency-check axi-linux-test axi-sprint3-check axi-soc-mmio-test axi-core-test axi-core-process-test axi-vcs-test axi-vcs-negatives axi-core-check axi-linux-early-exit-test axi-instance-isolation-test axi18-real-multi-test clean
 
 check:
 	$(MAKE) -C sim bridge/test_bridge
@@ -170,6 +170,10 @@ axi18-real-multi-test:
 # CORE-04 VCS/UVM entry: BLOCKED with explicit pending list when VCS/UVM absent.
 axi-vcs-test:
 	./sim/vcs/verify_vcs_axi_core.sh
+
+# CORE-04 VCS-07 negative validation using real VCS (missing marker/wrong seq/forced exit).
+axi-vcs-negatives:
+	./sim/vcs/test_vcs_axi_core_negatives.sh
 
 # Platform-core regression: reusable Sprint2/concurrency dependencies plus
 # process-exit negatives and qemu_soc core/MMIO tests.  Does not require Linux

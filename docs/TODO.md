@@ -11,7 +11,7 @@
 | CORE-01 进程管理 | 24/24。进程组回收、整体截止时间和调度延迟负例通过。Guest 提前关机、并行实例及立即重跑通过 | `make axi-core-process-test axi-linux-early-exit-test` |
 | CORE-02 / AXI-09 | 嵌套反向服务、队列满、背压、在途复位、旧响应隔离及新会话重启通过。旧响应永久丢失时对应 ID 仍会保留，耗尽后返回 SLVERR | `make axi-core-test axi-concurrency-check` |
 | CORE-03 / AXI-10 | 单 IRQ 版 qemu_soc、扁平端口、SV interface 接线示例及 MMIO 白名单验证通过。SoC 测试 DUT 与原生 DMA 已复用组件 | `make axi-soc-test axi-soc-mmio-test axi-example-test` |
-| CORE-04 | **BLOCKED**。时间零启动和静态检查通过，真实 VCS 编译、DPI 链接、UVM 运行待有工具和许可的环境验收 | `VCS_REQUIRE=1 make axi-vcs-test` |
+| CORE-04 | **PASS（2026-12-24）**。真实 VCS O-2018.09-SP2_Full64 + UVM 完成 VCS-01..09：编译/DPI、双向访问、IRQ/复位/退出、负向、配置重复运行与 time-zero 启动；seed 1/2/3 PASS。证据目录 `../evidence/regression/hdvp-core04-vcs-20261224-200925-4020/` | `VCS_REQUIRE=1 make axi-vcs-test`、`make axi-vcs-negatives` |
 | AXI-11 | 裸机和 Linux 已跑通 MMIO、DDR → 本地 SRAM → DDR、数据及 IRQ 校验。作为 P1 兼容回归保留 | `make axi-example-test axi-linux-test` |
 | AXI-18 / CORE-R5-01 | 真实双实例 17/17。双方 AW/W 已握手且 B 未返回，终止 A 并确认回收后才放行 B。B 新增反向 AR/R、正向 B/AR/R 和 IRQ 起落，结果为 `0xCCCCCCCC`，A 重启通过 | `make axi18-real-multi-test` |
 | AXI-18 / CORE-R5-02 | 隔离测试 60/60。常规文件会话 xattr 和 socket 硬链接保护通过，原始同 inode 重建探针在线、离线均返回 CONFLICT。备份文件另见 P1 | `make axi-instance-isolation-test` |
@@ -25,7 +25,7 @@
 - [ ] **统一配置源**。先盘点 `platform/address-map.json`、生成脚本与各启动入口的硬编码。统一 CPU 数量、RAM、MMIO 窗口、AXI 参数、IRQ 和实例资源，派生 QEMU、C、SV、DTS 配置。验证默认配置兼容、第二套配置端到端一致，以及冲突和越界配置在启动前被拒绝。
 - [ ] **通用接口与多 DUT 接入**。保留扁平端口，完善 M_AXI、S_AXI、IRQ、Clock、Reset 的 interface 模板和接入指南。用同一启动入口仅切换配置及 SV 接线，分别运行 SoC 测试 DUT 和原生 DMA，核对地址、响应、IRQ 与复位。
 - [ ] **AXI-19 多路 IRQ**。从单 IRQ 兼容配置扩展到可配置 SPI 映射，验证独立及并发触发、屏蔽、重复触发、逐路清除和复位，确认其他线路及实例不受影响。
-- [ ] **CORE-04 真实验收**。在 VCS 环境记录版本、命令和逐例结果，核对双向事务、IRQ、复位和退出。
+- [x] **CORE-04 真实验收**。2026-12-24 在 VCS O-2018.09-SP2_Full64 + UVM 完成 VCS-01..09，证据见 `../evidence/regression/hdvp-core04-vcs-20261224-200925-4020/`；逐项结果与复跑说明见 `sim/vcs/VCS-AXI-CORE-PENDING.md`。
 
 ### P1 · 资源可靠性与性能
 

@@ -1,6 +1,6 @@
 # HDVP-AXI Sprint 2 验证计划与回归矩阵（AXI2-xxx）
 
-日期：2026-12-24 · 工具：Verilator 5.038（默认；无 VCS/license），真实 QEMU v10.2.4（含更新后的 `patches/qemu.patch`），Python 3.10，AArch64 clang/ld.lld。所有测试使用唯一临时 shm/RAM/日志，只清理自身子进程；不得全局 pkill/killall/清共享内存。
+日期：2026-12-24 · 工具：Verilator 5.038（Sprint 2 默认）、真实 VCS O-2018.09-SP2 + UVM（CORE-04 真实验收，2026-12-24），真实 QEMU v10.2.4（含更新后的 `patches/qemu.patch`），Python 3.10，AArch64 clang/ld.lld。所有测试使用唯一临时 shm/RAM/日志，只清理自身子进程；不得全局 pkill/killall/清共享内存。
 
 ## A. Interface / Elaboration
 
@@ -9,7 +9,7 @@
 | AXI2-IF-001 | 默认参数 32/64/4、32-bit/64-bit 地址、8-bit ID | `make axi-interface-check` / `axi_interface_tb.sv` | PASS |
 | AXI2-IF-002 | 非法 ADDR_WIDTH=24 / DATA_WIDTH=32 / ID_WIDTH=9 明确 `$fatal` 拒绝 | 同上 | PASS |
 | AXI2-IF-003 | 旧非 UVM Verilator DMA harness 在参数化默认 `axi_if` 下编译兼容 | 同上 + `dma-guard-verilator-qemu` | PASS |
-| AXI2-IF-004 | 旧 UVM Agent 编译兼容性 | VCS/UVM 环境（`HDVP-VCS-REGRESSION-GUIDE.md`） | BLOCKED（本机无 VCS/UVM/license） |
+| AXI2-IF-004 | 旧 UVM Agent 编译兼容性 | VCS/UVM 环境（`HDVP-VCS-REGRESSION-GUIDE.md`） | 未纳入本次 CORE-04 验收（VCS 环境已可用；本次仅完成 CORE-04 VCS-01..09） |
 
 ## B. AXI Master（AXI-04）
 
@@ -87,7 +87,7 @@ make axi-sprint2-check        # 以上 6 项
 
 保留并回归：`make check`、`make platform-check`、`make policy-consistency`、`make incremental-deps-test`、`make l0`、`make reverse-transport`、`make reverse-async`、`make reverse-async-qemu`、`make reverse-async-negatives`、DDR-share、DMA Guard/T1–T8/V1–V12/route/SRAM、Linux 默认 dmatest、脚本安全/历史回归详见根交付 `HDVP-AXI-SPRINT2-REGRESSION-MATRIX.md`。
 
-VCS/UVM：本机无 VCS/license/UVM 源码，`A` 组旧 UVM Agent 编译、`UVM` 22 项、VCS 专属协议检查等标 BLOCKED；非 UVM Verilator 全部通过不冒充 VCS 验收。VCS 环境可直接使用既有 `sim/tests/run_tests.py`、`sim/Makefile` 入口和 `HDVP-VCS-REGRESSION-GUIDE.md`，新增 BFM 模块为可综合风格 SV，扁平端口便于在 VCS TB 中实例化。
+VCS/UVM：2026-12-24 已在真实 VCS O-2018.09-SP2_Full64 + UVM 环境完成 CORE-04（VCS-01..09）验收，见本文 §Q 与 `sim/vcs/VCS-AXI-CORE-PENDING.md`；`A` 组旧 UVM Agent 编译、`UVM` 22 项等本次 CORE-04 范围外的 VCS 专属项仍未纳入本次结论，非 UVM Verilator 结果不冒充 VCS 验收。
 
 ## H. Sprint 3（AXI-09 / AXI-10 / AXI-11）验证矩阵
 
@@ -120,7 +120,7 @@ VCS/UVM：本机无 VCS/license/UVM 源码，`A` 组旧 UVM Agent 编译、`UVM`
 | CORE-03A | qemu_soc 参数/方向/地址/ID/IRQ/clock/reset/错误契约校验；可复用 `qemu_soc_if` 示例 lint/elaboration | `make axi-core-test`（`AXI_SOC_IF_EXAMPLE: PASS`） | PASS |
 | CORE-03B | qemu_soc 接 SoC DUT 与原生 DMA DUT；forward CSR/local SRAM、reverse RAM、IRQ | `make axi-soc-test`、`make axi-example-test` | PASS |
 | CORE-03C | qemu_soc reverse RAM + PL011 UARTIBRD 白名单/拒绝矩阵（SV off、QEMU off、双侧 opt-in） | `make axi-soc-mmio-test` | PASS |
-| CORE-04A | VCS/UVM 文件清单、DPI 链接、UVM 配置/启动入口、逐例结果记录 | `sim/vcs/axi_core_vcs.f`、`sim/vcs/axi_soc_uvm_tb.sv`、`sim/vcs/verify_vcs_axi_core.sh`、`make axi-vcs-test` | BLOCKED（无 VCS/license/UVM 源码；独立待验项见 `sim/vcs/VCS-AXI-CORE-PENDING.md`） |
+| CORE-04A | VCS/UVM 文件清单、DPI 链接、UVM 配置/启动入口、逐例结果记录 | `sim/vcs/axi_core_vcs.f`、`sim/vcs/axi_soc_uvm_tb.sv`、`sim/vcs/verify_vcs_axi_core.sh`、`make axi-vcs-test`、`make axi-vcs-negatives` | **PASS**（真实 VCS O-2018.09-SP2_Full64 + UVM-1.1d；VCS-01..09 全 PASS；seed 1/2/3 重复运行；3/3 负向拒绝；证据 `/home/joey/workspace/uvm/evidence/regression/hdvp-core04-vcs-20261224-200925-4020/`；详见 `sim/vcs/VCS-AXI-CORE-PENDING.md`） |
 
 ## J. CORE R2 修复（CORE-R1-01..03）
 
@@ -128,7 +128,7 @@ VCS/UVM：本机无 VCS/license/UVM 源码，`A` 组旧 UVM Agent 编译、`UVM`
 |---|---|---|---|
 | CORE-R2-01 | **CORE-R1-01**：保存 PGID；所有退出路径扫描 `/proc` 存活成员（忽略 zombie），leader 提前退出/孤儿 child 仍 TERM→有界→KILL→空校验；leader+child 忽略 SIGTERM 升级 SIGKILL；supervisor 自身收 SIGTERM 异常路径清扫；并行实例不受影响 | `make axi-core-process-test`（checks=19；`leader_exit_child_group_swept`/`ignore_term_group_sigkill_cleanup`/`parent_signal_sweeps_groups`/`leader_exit_parallel_sibling_unaffected`） | PASS |
 | CORE-R2-02 | **CORE-R1-02**：READY/run/两条 exit-grace 方向/drain 均取自身与整体截止时间较早者；超时原因+`timeout_stage`、失败非零；QEMU 先退、SV 先退、READY 自身/整体超时、drain 上限负例 | 同上（checks=19：`deadline_qemu_first_capped_by_overall`/`deadline_sv_first_capped_by_overall`/`deadline_ready_capped_by_overall`/`ready_timeout_own_deadline`/`deadline_drain_capped`） | PASS |
-| CORE-R2-03 | **CORE-R1-03**：`config_db::set`+`run_test` 在时间 0 无时序控制；独立延迟初始化进程驱动 enable/DPI ready/`ctrl.init_done`/`AXI_CORE_UVM_READY`；UVM run_phase 等 `init_done` 后释放复位；静态检查+3 变异负向；真实 VCS 编译/运行动态确认 | `python3 sim/vcs/check_uvm_startup_static.py --self-test`、`make axi-vcs-test` | 静态 PASS（3/3 变异拒绝）；真实 VCS **BLOCKED**（独立待验 VCS-01..09） |
+| CORE-R2-03 | **CORE-R1-03**：`config_db::set`+`run_test` 在时间 0 无时序控制；独立延迟初始化进程驱动 enable/DPI ready/`ctrl.init_done`/`AXI_CORE_UVM_READY`；UVM run_phase 等 `init_done` 后释放复位；静态检查+3 变异负向；真实 VCS 编译/运行动态确认 | `python3 sim/vcs/check_uvm_startup_static.py --self-test`、`make axi-vcs-test` | 静态 PASS（3/3 变异拒绝）；真实 VCS **PASS**（日志：`RNTST @0`、`run_phase start t=0 init_done=0`、`AXI_CORE_UVM_READY t=14000`、`init_done observed t=18000`） |
 
 ## K. CORE R3 修复（CORE-R2-01）与 AXI-18 首版
 
@@ -170,3 +170,28 @@ VCS/UVM：本机无 VCS/license/UVM 源码，`A` 组旧 UVM Agent 编译、`UVM`
 | ID | 覆盖 | 入口 | 结果 |
 |---|---|---|---|
 | CORE-R8-01 | **CORE-R6R7-01**：仅备份 unlink 失败时创建同 inode 硬链接 pin（不修改预存文件内容/user xattr）；在线/离线 cleanup 要求 backup+pin 同时存在且身份匹配 `preexisting_identity`；正常提交后 `.bak` 重建无关文件（同 inode 复用）CONFLICT `backup_ownership_pin_missing` 并保留；真实残留被替换/ pin 缺失 CONFLICT 保留，残留未变在线/离线清理成功；提交前回滚不改预存 xattr | `make axi-instance-isolation-test`（73 checks）、`PYTHONPATH=scripts python3 -B ../reviews/core-r6r7-backup.py` | PASS |
+
+## Q. CORE-04 真实 VCS/UVM 验收（VCS-01..VCS-09，2026-12-24）
+
+环境：`VCS_HOME=/home/joey/eda/synopsys/vcs/O-2018.09-SP2`，`VCS O-2018.09-SP2_Full64`，
+UVM 布局为 `$VCS_HOME/etc/uvm/uvm_pkg.sv`（扁平目录；脚本同时兼容 `<dir>/src/uvm_pkg.sv`），
+本地站点 license 可用。证据目录（仓库外，未提交）：
+`/home/joey/workspace/uvm/evidence/regression/hdvp-core04-vcs-20261224-200925-4020/`。
+
+| ID | 验收项 | 结果 | 关键证据 |
+|---|---|---|---|
+| VCS-01 | 工具/命令/seed/license 环境记录 | PASS | `final-seed*/vcs-axi-core.log`（`COMMAND=`、`VERSION`、`SEED`）；`env-and-commands.log` |
+| VCS-02 | `axi_core_vcs.f` + `uvm_pkg.sv` + `dpi_bridge.c` 编译与 DPI 链接 | PASS | `final-seed1/vcs-build.log`（VCS 编译 + `dpi_bridge.o` 链接）；初始 VCS 单驱动错误见 `run1/vcs-build.log` |
+| VCS-03 | peer forward START → M_AXI CSR → DUT reverse S_AXI read → forward B → result → debug FINISH | PASS | `final-seed1/peer.log`（`forward=3 reverse=1 irq=1 finish=0`）；`simv.log`（`VCORE_FINISH code=0 txns=3`，结果 `0x88888888`） |
+| VCS-04 | IRQ rise/fall >=1，GIC/控制路径无 X | PASS | `AXI_CORE_UVM_STATS irq_rises_pre=1 irq_falls_pre=1`；UVM `$isunknown` 检查通过 |
+| VCS-05 | reset 释放后事务完成；最终 reset 清 finished/irq_level，无 X | PASS | `post_reset_irq_level=0 post_reset_finished=0 finish_code=0 stale=0`；无 X / 无 UVM_ERROR |
+| VCS-06 | debug FINISH → finished/finish_code=0, objection drop, simv/peer 自然退出 0 | PASS | `AXI_CORE_UVM_TEST: PASS bidirectional=1 irq=1 reset=1 finish=1`；`UVM_ERROR : 0`、`UVM_FATAL : 0`；script 校验 rc=0 |
+| VCS-07 | 缺 marker/错 seq/强制失败时脚本非零且保留 build/run 日志 | PASS | `make axi-vcs-negatives` → `VCS_AXI_CORE_NEGATIVES: PASS (3/3 rejected)`；`negatives/{missing_peer_marker,wrong_reverse_seq,forced_peer_exit}/` |
+| VCS-08 | `uvm_config_db` ctrl_vif + `+UVM_TESTNAME=axi_core_uvm_test` 可重复运行 | PASS | seed 1/2/3 三次 `VCS_AXI_CORE: PASS`（`final-seed1..3/`、`make-axi-vcs-test-final-seed*.log`） |
+| VCS-09 | run_test/config_db 在时间 0；独立延迟 init 置 init_done/READY；run_phase 等 init_done 后释放复位 | PASS | 真实 VCS 日志 `RNTST @ 0`、`run_phase start t=0 init_done=0`、`AXI_CORE_UVM_READY t=14000`、`init_done observed at t=18000`；静态 `3/3 mutations rejected` |
+
+回归确认：
+- 静态：`python3 sim/vcs/check_uvm_startup_static.py --self-test` PASS；
+  `make platform-check` PASS（10 tests，Verilator 可用时无跳过）。
+- `make axi-instance-isolation-test`：`AXI18_INSTANCE_TEST: PASS checks=73 errors=0`。
+- `make axi18-real-multi-test`：`AXI18_REAL_MULTI_TEST: PASS checks=17 errors=0`。

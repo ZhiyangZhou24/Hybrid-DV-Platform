@@ -26,16 +26,31 @@ class axi_core_uvm_test extends uvm_test;
   task run_phase(uvm_phase phase);
     int n;
     bit errors = 0;
+    int unsigned irq_rises_pre, irq_falls_pre;
     phase.raise_objection(this);
     // CORE-R1-03: UVM run phase starts at time zero. Hold reset until the
     // separate delayed init process has attached/ready'd the DPI bridge and
     // raised ctrl.init_done; never delay before config_db/run_test().
+    `uvm_info("AXI_CORE_UVM", $sformatf(
+      "run_phase start t=%0t init_done=%0b aresetn=%0b",
+      $time, ctrl.init_done, ctrl.aresetn), UVM_LOW)
     ctrl.aresetn = 1'b0;
     for (n = 0; n < timeout_cycles && ctrl.init_done !== 1'b1; n++)
       @(posedge ctrl.aclk);
     if (ctrl.init_done !== 1'b1) begin
       errors = 1;
       `uvm_error("AXI_CORE_UVM", "timeout waiting init_done/DPI ready handshake")
+    end
+    `uvm_info("AXI_CORE_UVM", $sformatf(
+      "init_done observed at t=%0t; releasing reset", $time), UVM_LOW)
+    // VCS-04/VCS-05: synchronized IRQ/control path must never be X at reset
+    // release and after the final reset pulse.
+    if ($isunknown({ctrl.irq_level, ctrl.irq_rises, ctrl.irq_falls,
+                    ctrl.finished, ctrl.finish_code,
+                    ctrl.master_session_fault, ctrl.slave_fault,
+                    ctrl.stale_response_count})) begin
+      errors = 1;
+      `uvm_error("AXI_CORE_UVM", "X detected on control/IRQ outputs before reset release")
     end
     repeat (4) @(posedge ctrl.aclk);
     ctrl.aresetn = 1'b1;
@@ -53,6 +68,8 @@ class axi_core_uvm_test extends uvm_test;
       errors = 1;
       `uvm_error("AXI_CORE_UVM", $sformatf("finish_code=%0d", ctrl.finish_code))
     end
+    irq_rises_pre = ctrl.irq_rises;
+    irq_falls_pre = ctrl.irq_falls;
     if (ctrl.irq_rises < 1 || ctrl.irq_falls < 1) begin
       errors = 1;
       `uvm_error("AXI_CORE_UVM", $sformatf("IRQ rise/fall=%0d/%0d", ctrl.irq_rises, ctrl.irq_falls))
@@ -61,6 +78,13 @@ class axi_core_uvm_test extends uvm_test;
         ctrl.stale_response_count !== 32'd0) begin
       errors = 1;
       `uvm_error("AXI_CORE_UVM", "unexpected fault/stale response")
+    end
+    if ($isunknown({ctrl.irq_level, ctrl.irq_rises, ctrl.irq_falls,
+                    ctrl.finished, ctrl.finish_code,
+                    ctrl.master_session_fault, ctrl.slave_fault,
+                    ctrl.stale_response_count})) begin
+      errors = 1;
+      `uvm_error("AXI_CORE_UVM", "X detected on control/IRQ outputs after FINISH")
     end
     // Reset pulse must clear finished/IRQ synchronized level.
     ctrl.aresetn = 1'b0;
@@ -71,6 +95,15 @@ class axi_core_uvm_test extends uvm_test;
     end
     ctrl.aresetn = 1'b1;
     repeat (4) @(posedge ctrl.aclk);
+    if ($isunknown({ctrl.irq_level, ctrl.finished, ctrl.finish_code,
+                    ctrl.master_session_fault, ctrl.slave_fault})) begin
+      errors = 1;
+      `uvm_error("AXI_CORE_UVM", "X detected on control/IRQ outputs after final reset")
+    end
+    `uvm_info("AXI_CORE_UVM", $sformatf(
+      "AXI_CORE_UVM_STATS irq_rises_pre=%0d irq_falls_pre=%0d post_reset_irq_level=%0b post_reset_finished=%0b finish_code=%0d stale=%0d",
+      irq_rises_pre, irq_falls_pre, ctrl.irq_level, ctrl.finished,
+      ctrl.finish_code, ctrl.stale_response_count), UVM_NONE)
     if (!errors)
       `uvm_info("AXI_CORE_UVM", "AXI_CORE_UVM_TEST: PASS bidirectional=1 irq=1 reset=1 finish=1", UVM_NONE)
     phase.drop_objection(this);
@@ -202,7 +235,7 @@ module axi_core_uvm_tb;
     enable = 1'b1;
     if (dpi_bridge_ready(0) != 0) $fatal(1, "ready failed");
     ctrl.init_done = 1'b1;
-    $display("AXI_CORE_UVM_READY");
+    $display("AXI_CORE_UVM_READY t=%0t", $time);
   end
   initial begin
     #200ms;

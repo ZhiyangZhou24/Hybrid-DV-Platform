@@ -527,7 +527,10 @@ module qemu_axi_master #(
       $fatal(1, "qemu_axi_master: system-physical mode cannot also add a forward base");
   end
 
-  always_ff @(posedge aclk or negedge aresetn) begin
+  /* Plain always (not always_ff): the power-up initial block above
+   * initializes persistent/stale state that is also driven here; VCS enforces
+   * always_ff single-driver and rejects the combination. */
+  always @(posedge aclk or negedge aresetn) begin
     longint unsigned seq;
     longint unsigned addr, wdata_b, wstrb_b, ts;
     int sz, len, wr, attr, master_id;
