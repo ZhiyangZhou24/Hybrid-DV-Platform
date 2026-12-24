@@ -9,7 +9,7 @@ export CC_A64 ?= clang
 export LD_LLD ?= $(shell command -v ld.lld 2>/dev/null || echo ld.lld)
 NEG_OUT ?=
 
-.PHONY: check check-full deps prepare-qemu qemu dma bridge-selftest validator l0 platform-check policy-consistency incremental-deps-test reverse-transport reverse-async reverse-async-qemu reverse-async-negatives axi-sprint1-check clean
+.PHONY: check check-full deps prepare-qemu qemu dma bridge-selftest validator l0 platform-check policy-consistency incremental-deps-test reverse-transport reverse-async reverse-async-qemu reverse-async-negatives axi-sprint1-check axi-interface-check axi-master-test axi-slave-test axi-backend-test axi-bidir-test axi-random-test axi-sprint2-check clean
 
 check:
 	$(MAKE) -C sim bridge/test_bridge
@@ -82,6 +82,36 @@ reverse-async-negatives:
 	./sim/tests/test_reverse_async_qemu_negatives.sh $(if $(NEG_OUT),$(NEG_OUT))
 
 axi-sprint1-check: platform-check policy-consistency incremental-deps-test reverse-transport reverse-async reverse-async-qemu reverse-async-negatives
+
+# Sprint 2 AXI-03/04/05/07/08 and AXI2 verification entry points.
+axi-interface-check:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/run_axi_interface_verilator.sh
+
+axi-master-test:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/run_axi_master_verilator.sh
+
+axi-slave-test:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/run_axi_slave_verilator.sh
+
+axi-backend-test:
+	@test -x "$(abspath $(QEMU_BIN))" || { echo "ERROR: QEMU_BIN not executable: $(QEMU_BIN)" >&2; exit 1; }
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/run_axi_backend_verilator.sh
+	./sim/run_axi_backend_fault_verilator.sh
+
+axi-bidir-test:
+	@test -x "$(abspath $(QEMU_BIN))" || { echo "ERROR: QEMU_BIN not executable: $(QEMU_BIN)" >&2; exit 1; }
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/run_axi_bidir_verilator.sh
+
+axi-random-test:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/run_axi_random_verilator.sh
+
+axi-sprint2-check: axi-interface-check axi-master-test axi-slave-test axi-backend-test axi-bidir-test axi-random-test
 
 clean:
 	$(MAKE) -C sim clean
