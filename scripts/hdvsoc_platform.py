@@ -187,6 +187,35 @@ def validate_map(cfg):
             raise MapError(f"reverse_opt_in contradiction for range {name}: must be {str(want_opt).lower()}")
     if "proxy_window" in allowed_ram or "proxy_window" in optional_mmio:
         raise MapError("proxy window must not be a reverse target")
+    # Sprint 2 explicit MMIO opt-in whitelist: fixed safe PL011 UARTIBRD only.
+    mmio = rev.get("mmio_opt_in")
+    if not isinstance(mmio, dict):
+        raise MapError("axi.reverse.mmio_opt_in is required")
+    if mmio.get("qemu_property") != "axi-proxy.reverse-mmio":
+        raise MapError("mmio_opt_in.qemu_property must be 'axi-proxy.reverse-mmio'")
+    if mmio.get("default_enabled") is not False or mmio.get("full_width_only") is not True:
+        raise MapError("reverse MMIO must default off and require full-width transfers")
+    regs = mmio.get("registers")
+    if not isinstance(regs, list) or len(regs) != 1:
+        raise MapError("first round MMIO whitelist must contain exactly one register")
+    r0 = regs[0]
+    want = {
+        "name": "pl011_uartibrd",
+        "base": parse_num(r0.get("base"), "mmio_opt_in.registers[0].base"),
+        "size": parse_num(r0.get("size"), "mmio_opt_in.registers[0].size"),
+        "range": "pl011",
+        "directions": ["read", "write"],
+        "full_width_only": True,
+        "opt_in": True,
+    }
+    if (r0.get("name") != want["name"] or want["base"] != 0x09000024 or
+            want["size"] != 4 or r0.get("range") != want["range"] or
+            list(r0.get("directions", [])) != want["directions"] or
+            r0.get("full_width_only") is not True or r0.get("opt_in") is not True):
+        raise MapError("first round MMIO whitelist must be exactly PL011 UARTIBRD 0x09000024/4 read+write full-width opt-in")
+    if not (ranges["pl011"]["base"] <= want["base"] and
+            want["base"] + want["size"] - 1 <= ranges["pl011"]["end"]):
+        raise MapError("MMIO whitelist register must lie inside pl011 range")
 
     dbg = axi.get("debug", {})
     if dbg.get("handled_by") != "sv_bridge_before_dut":
@@ -358,6 +387,52 @@ def validate_reverse_access(cfg, addr, size, is_write, allow_mmio=False):
     return False, "DECERR", "reverse address unmapped"
 
 
+def validate_axi_reverse_access(cfg, addr, size, is_write, mmio_enabled=False,
+                                wstrb_complete=True):
+    """Sprint 2 unified AXI reverse policy (RAM + explicit MMIO whitelist).
+
+    Returns (ok, resp, reason).  This is the policy mirrored by generated
+    C/SV helpers and QEMU axi-proxy reverse_tick.
+    """
+    if size not in VALID_SIZES or addr < 0 or addr > U64_MAX:
+        return False, "DECERR", "invalid size/address"
+    if is_write not in (0, 1, False, True):
+        return False, "DECERR", "invalid direction"
+    if addr % size != 0:
+        return False, "DECERR", "unaligned reverse access"
+    if addr > U64_MAX - (size - 1):
+        return False, "DECERR", "reverse access overflows 64-bit address"
+    ranges = _ranges_by_name(cfg)
+    proxy = ranges["proxy_window"]
+    end = addr + size - 1
+    if addr <= proxy["end"] and end >= proxy["base"]:
+        return False, "DECERR", "reverse access overlaps/re-enters proxy window"
+    ram = ranges["guest_ram"]
+    if addr >= ram["base"] and end <= ram["end"]:
+        if is_write and not wstrb_complete:
+            return False, "DECERR", "partial write mask unsupported"
+        return True, "OKAY", "guest_ram RAM"
+    if is_write and not wstrb_complete:
+        return False, "DECERR", "partial write mask unsupported"
+    mmio = cfg["axi"]["reverse"]["mmio_opt_in"]
+    if mmio_enabled:
+        direction = "write" if is_write else "read"
+        for reg in mmio["registers"]:
+            rb = parse_num(reg["base"], "mmio base")
+            rs = parse_num(reg["size"], "mmio size")
+            if addr == rb and size == rs and direction in reg.get("directions", []):
+                if is_write and reg.get("full_width_only", True) and not wstrb_complete:
+                    return False, "DECERR", "partial MMIO write mask unsupported"
+                return True, "OKAY", f"{reg['name']} opt-in MMIO"
+    if any(addr <= r["end"] and end >= r["base"] for r in ranges.values()
+           if r["kind"] == "mmio"):
+        return False, "DECERR", "reverse MMIO disabled" if not mmio_enabled else "MMIO address not in explicit whitelist"
+    if any(addr <= r["end"] and end >= r["base"] for r in ranges.values()
+           if r.get("class") != "incompatible_if_enabled"):
+        return False, "DECERR", "reverse target not allowed or crosses range boundary"
+    return False, "DECERR", "reverse address unmapped"
+
+
 def validate_qemu_config(cfg, *, machine="virt", gic_version=3, secure=False,
                          gicv2m=False, proxy_base=None, proxy_size=None,
                          proxy_irq=None, smmu=False, reverse=True,
@@ -489,6 +564,17 @@ static const HDVSocRange hdvsoc_ranges[HDVSOC_RANGE_COUNT] = {{
         "        return 1;\n"
         "    return 0;\n"
         "}\n"
+        f"#define HDVSOC_REVERSE_MMIO_COUNT {len(axi['reverse']['mmio_opt_in']['registers'])}u\n"
+        f"#define HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_BASE UINT64_C({parse_num(axi['reverse']['mmio_opt_in']['registers'][0]['base']):#018x})\n"
+        f"#define HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_SIZE UINT64_C({parse_num(axi['reverse']['mmio_opt_in']['registers'][0]['size']):#018x})\n"
+        "static inline int hdvsoc_reverse_mmio_policy_allowed(uint64_t addr, uint32_t size, int is_write, int mmio_enabled)\n"
+        "{\n"
+        "    if (!mmio_enabled) return 0;\n"
+        "    if (is_write != 0 && is_write != 1) return 0;\n"
+        "    if (size != (uint32_t)HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_SIZE) return 0;\n"
+        "    if (addr == HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_BASE) return 1;\n"
+        "    return 0;\n"
+        "}\n"
         "#endif /* HDVSOC_ADDRESS_MAP_H */\n"
     )
 
@@ -528,6 +614,16 @@ function automatic bit hdvsoc_reverse_async_policy_allowed(
   if (addr >= HDVSOC_RAM_BASE &&
       end_addr <= HDVSOC_RAM_BASE + HDVSOC_RAM_SIZE - 1) return 1'b1;
   return 1'b0;
+endfunction
+localparam longint unsigned HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_BASE = 64'h{parse_num(axi["reverse"]["mmio_opt_in"]["registers"][0]["base"]):016x};
+localparam int HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_SIZE = {parse_num(axi["reverse"]["mmio_opt_in"]["registers"][0]["size"])};
+function automatic bit hdvsoc_reverse_mmio_policy_allowed(
+    input longint unsigned addr, input int size, input bit is_write,
+    input bit mmio_enabled);
+  if (!mmio_enabled) return 1'b0;
+  if (size != HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_SIZE) return 1'b0;
+  if (addr != HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_BASE) return 1'b0;
+  return 1'b1;
 endfunction
 `endif
 '''
@@ -580,6 +676,7 @@ endfunction
 - 拒绝区间重叠、长度/地址溢出、跨越区间边界、部分覆盖、以及对 proxy 窗口任意一字节的回访（reverse re-entry -> DECERR）；反向 MMIO（PL011）默认关闭，只能显式 opt-in。
 - 首版配置白名单固定为 `guest_ram`（`reverse_default=true`）与可选 `pl011`（`reverse_default=false`/`reverse_opt_in=true`）；生成器拒绝其他白名单、额外 RAM/MMIO 区间或矛盾的 `reverse_default` 标志，确保 Python/C/SV 策略一致。
 - 首版 RAM 固定为 QEMU virt 1 GiB 基址 `{ranges["guest_ram"]["base"]:#x}`、大小 `{ranges["guest_ram"]["size"]:#x}`（256 MiB，与启动参数 `-m 256` 绑定）；错误 RAM 基址/大小、与 QEMU `VIRT_PCIE_MMIO`/`VIRT_PCIE_PIO`/`VIRT_PCIE_ECAM` 重叠、以及超出 RAM 末尾（`{ranges["guest_ram"]["end"]:#x}` 之后）的反向访问均拒绝。
+- Sprint 2 AXI-07/08 MMIO 默认关闭（QEMU 属性 `{axi["reverse"]["mmio_opt_in"]["qemu_property"]}=off`）；显式 opt-in 后仅允许白名单寄存器 `pl011_uartibrd`（`{parse_num(axi["reverse"]["mmio_opt_in"]["registers"][0]["base"]):#x}`，大小 `{parse_num(axi["reverse"]["mmio_opt_in"]["registers"][0]["size"]):#x}`，读/写，全宽度；其他 PL011/UART/GIC/PCIe 地址仍返回 DECERR）。
 '''
     return {
         "shared/hdvsoc_address_map.h": c_header,

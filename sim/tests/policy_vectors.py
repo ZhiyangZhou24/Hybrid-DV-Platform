@@ -80,3 +80,24 @@ POLICY_VECTORS = [
 ]
 
 assert len(POLICY_VECTORS) == 72 and len(set((a, s) for a, s, _ in POLICY_VECTORS)) == 72
+
+# Sprint 2 AXI-07/08 explicit PL011 UARTIBRD MMIO opt-in vectors:
+# (addr, size_bytes, is_write, mmio_enabled, expected_allowed)
+MMIO_POLICY_VECTORS = [
+    (0x09000024, 4, False, False, False),
+    (0x09000024, 4, True,  False, False),
+    (0x09000024, 4, False, True,  True),
+    (0x09000024, 4, True,  True,  True),
+    (0x09000024, 2, False, True,  False),
+    (0x09000024, 8, True,  True,  False),
+    (0x09000024, 1, False, True,  False),
+    (0x09000028, 4, False, True,  False),
+    (0x09000000, 4, True,  True,  False),
+    (0x09000ffc, 4, False, True,  False),
+    (0x0e000000, 4, False, True,  False),
+    (0x08000000, 4, False, True,  False),
+    (0x10000000, 4, False, True,  False),
+    (0x50000000, 4, False, True,  False),
+    (0x09000024, 3, False, True,  False),
+]
+assert len(MMIO_POLICY_VECTORS) == 15

@@ -62,4 +62,15 @@ static inline int hdvsoc_reverse_async_policy_allowed(uint64_t addr, uint32_t si
         return 1;
     return 0;
 }
+#define HDVSOC_REVERSE_MMIO_COUNT 1u
+#define HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_BASE UINT64_C(0x0000000009000024)
+#define HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_SIZE UINT64_C(0x0000000000000004)
+static inline int hdvsoc_reverse_mmio_policy_allowed(uint64_t addr, uint32_t size, int is_write, int mmio_enabled)
+{
+    if (!mmio_enabled) return 0;
+    if (is_write != 0 && is_write != 1) return 0;
+    if (size != (uint32_t)HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_SIZE) return 0;
+    if (addr == HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_BASE) return 1;
+    return 0;
+}
 #endif /* HDVSOC_GUEST_ADDRESS_MAP_H */

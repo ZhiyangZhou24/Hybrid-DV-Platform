@@ -95,10 +95,10 @@ index fccd735c24..89b45811b7 100644
      depends on ISA_BUS
 diff --git a/hw/misc/axi-proxy.c b/hw/misc/axi-proxy.c
 new file mode 100644
-index 0000000000..1f1caa742f
+index 0000000000..f4561295f7
 --- /dev/null
 +++ b/hw/misc/axi-proxy.c
-@@ -0,0 +1,797 @@
+@@ -0,0 +1,818 @@
 +/*
 + * axi-proxy: sysbus device forwarding accesses on a register window to the
 + * UVM/SystemVerilog side through shared memory (see hw/misc/bridge_abi.h).
@@ -139,6 +139,7 @@ index 0000000000..1f1caa742f
 +#include "hw/qdev-core.h"
 +#include "hw/qdev-properties.h"
 +#include "hw/misc/axi-proxy.h"
++#include "hw/misc/hdvsoc_address_map.h"
 +
 +#include <sys/mman.h>
 +#include <unistd.h>
@@ -442,6 +443,20 @@ index 0000000000..1f1caa742f
 +    __atomic_store_n(&s->hdr->sync_flags, BRIDGE_SYNC_QUANTUM, __ATOMIC_RELEASE);
 +}
 +
++/* Sprint 2 AXI-07/08 unified reverse address policy on the QEMU side.
++ * RAM is always allowed; PL011 UARTIBRD is allowed only when the explicit
++ * reverse-mmio property is enabled. Proxy re-entry and all other MMIO/GIC/
++ * secure/PCIe addresses are rejected before address_space_rw(). */
++static bool reverse_addr_allowed(AxiProxyState *s, uint64_t addr,
++                                 unsigned size, bool write)
++{
++    if (hdvsoc_reverse_async_policy_allowed(addr, size)) {
++        return true;
++    }
++    return s->reverse_mmio &&
++           hdvsoc_reverse_mmio_policy_allowed(addr, size, write ? 1 : 0, 1);
++}
++
 +/* Serve SV requests on the main loop under BQL. The virtual CPU may be
 + * waiting on the forward MMIO, so a virtual-time timer cannot be used. */
 +static void reverse_tick(void *opaque)
@@ -466,7 +481,8 @@ index 0000000000..1f1caa742f
 +            t.flags == (write ? BRIDGE_TXN_F_WRITE : 0) &&
 +            (t.size == 1 || t.size == 2 || t.size == 4 || t.size == 8) &&
 +            !(t.addr & (t.size - 1)) &&
-+            t.wstrb == (write ? (1u << t.size) - 1 : 0)) {
++            t.wstrb == (write ? (1u << t.size) - 1 : 0) &&
++            reverse_addr_allowed(s, t.addr, t.size, write)) {
 +            MemTxResult rc;
 +            uint8_t buf[8] = { 0 };
 +
@@ -710,6 +726,10 @@ index 0000000000..1f1caa742f
 +        error_setg(errp, "axi-proxy: invalid size 0");
 +        return;
 +    }
++    if (s->reverse_mmio && !s->reverse) {
++        error_setg(errp, "axi-proxy: reverse-mmio requires reverse=on");
++        return;
++    }
 +    if (!s->shm_path) {
 +        s->shm_path = g_strdup("/dev/shm/uvm_bridge");
 +    }
@@ -865,6 +885,7 @@ index 0000000000..1f1caa742f
 +    DEFINE_PROP_UINT32("irq-line", AxiProxyState, irq_line, UINT32_MAX),
 +    DEFINE_PROP_UINT32("size", AxiProxyState, size, 0x10000),
 +    DEFINE_PROP_BOOL("reverse", AxiProxyState, reverse, false),
++    DEFINE_PROP_BOOL("reverse-mmio", AxiProxyState, reverse_mmio, false),
 +    DEFINE_PROP_BOOL("irq-edge", AxiProxyState, irq_edge, false),
 +    DEFINE_PROP_UINT32("sync-timeout-ms", AxiProxyState, timeout_ms, 10000),
 +    DEFINE_PROP_UINT32("sync-quantum-ns", AxiProxyState, quantum_ns, 1000),
@@ -944,10 +965,10 @@ index c77a33f6df..1541c0d4e7 100644
      VirtIOMMUType iommu;
 diff --git a/include/hw/misc/axi-proxy.h b/include/hw/misc/axi-proxy.h
 new file mode 100644
-index 0000000000..e4784e9575
+index 0000000000..ddcdef1186
 --- /dev/null
 +++ b/include/hw/misc/axi-proxy.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,54 @@
 +/*
 + * axi-proxy: a sysbus device that forwards accesses to a register window
 + * over shared memory to the UVM/SystemVerilog side (see bridge_abi.h).
@@ -984,6 +1005,7 @@ index 0000000000..e4784e9575
 +    uint32_t timeout_ms;
 +    bool irq_edge;
 +    bool reverse;
++    bool reverse_mmio;
 +    QEMUTimer *reverse_timer;
 +    uint64_t reverse_seq;
 +    struct AxiTimeObserver *observer;
@@ -1016,4 +1038,12 @@ index 0000000000..ebd146b23b
 +++ b/include/hw/misc/bridge_client.h
 @@ -0,0 +1 @@
 +../../../../shared/bridge_client.h
+\ No newline at end of file
+diff --git a/include/hw/misc/hdvsoc_address_map.h b/include/hw/misc/hdvsoc_address_map.h
+new file mode 120000
+index 0000000000..e8ab66de92
+--- /dev/null
++++ b/include/hw/misc/hdvsoc_address_map.h
+@@ -0,0 +1 @@
++../../../../shared/hdvsoc_address_map.h
 \ No newline at end of file

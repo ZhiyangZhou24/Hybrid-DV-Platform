@@ -30,3 +30,4 @@
 - 拒绝区间重叠、长度/地址溢出、跨越区间边界、部分覆盖、以及对 proxy 窗口任意一字节的回访（reverse re-entry -> DECERR）；反向 MMIO（PL011）默认关闭，只能显式 opt-in。
 - 首版配置白名单固定为 `guest_ram`（`reverse_default=true`）与可选 `pl011`（`reverse_default=false`/`reverse_opt_in=true`）；生成器拒绝其他白名单、额外 RAM/MMIO 区间或矛盾的 `reverse_default` 标志，确保 Python/C/SV 策略一致。
 - 首版 RAM 固定为 QEMU virt 1 GiB 基址 `0x40000000`、大小 `0x10000000`（256 MiB，与启动参数 `-m 256` 绑定）；错误 RAM 基址/大小、与 QEMU `VIRT_PCIE_MMIO`/`VIRT_PCIE_PIO`/`VIRT_PCIE_ECAM` 重叠、以及超出 RAM 末尾（`0x4fffffff` 之后）的反向访问均拒绝。
+- Sprint 2 AXI-07/08 MMIO 默认关闭（QEMU 属性 `axi-proxy.reverse-mmio=off`）；显式 opt-in 后仅允许白名单寄存器 `pl011_uartibrd`（`0x9000024`，大小 `0x4`，读/写，全宽度；其他 PL011/UART/GIC/PCIe 地址仍返回 DECERR）。

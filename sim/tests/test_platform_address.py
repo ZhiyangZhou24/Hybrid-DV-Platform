@@ -13,7 +13,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hdvsoc_platform as hp  # noqa: E402
 import policy_consistency as pc  # noqa: E402
-from policy_vectors import POLICY_VECTORS  # noqa: E402
+from policy_vectors import POLICY_VECTORS, MMIO_POLICY_VECTORS  # noqa: E402
 
 
 class PlatformAddressTests(unittest.TestCase):
@@ -92,6 +92,15 @@ class PlatformAddressTests(unittest.TestCase):
         rejects(lambda c: set_ram(c, size="0x20000000"))
         rejects(lambda c: set_ram(c, size="0x08000000"))
         rejects(lambda c: set_ram(c, size="0x00001000"))
+        # Explicit MMIO whitelist is fixed: mutations must be rejected.
+        rejects(lambda c: c["axi"]["reverse"]["mmio_opt_in"].__setitem__("qemu_property", "other"))
+        rejects(lambda c: c["axi"]["reverse"]["mmio_opt_in"].__setitem__("default_enabled", True))
+        rejects(lambda c: c["axi"]["reverse"]["mmio_opt_in"].__setitem__("full_width_only", False))
+        rejects(lambda c: c["axi"]["reverse"]["mmio_opt_in"].__setitem__("registers", []))
+        rejects(lambda c: c["axi"]["reverse"]["mmio_opt_in"]["registers"][0].__setitem__("base", "0x09000000"))
+        rejects(lambda c: c["axi"]["reverse"]["mmio_opt_in"]["registers"][0].__setitem__("size", "0x2"))
+        rejects(lambda c: c["axi"]["reverse"]["mmio_opt_in"]["registers"][0].__setitem__("directions", ["read"]))
+        rejects(lambda c: c["axi"]["reverse"]["mmio_opt_in"]["registers"][0].__setitem__("full_width_only", False))
         # Direct QEMU-source validator also rejects wrong base and bad size.
         for mut in (lambda c: set_ram(c, base="0x10000000"),
                     lambda c: set_ram(c, size="0x20000000")):
@@ -179,6 +188,28 @@ class PlatformAddressTests(unittest.TestCase):
         expected = [bool(e) for _, _, e in POLICY_VECTORS]
         sv_out = pc.run_sv_policy(POLICY_VECTORS, v)
         self.assertEqual(sv_out, expected)
+
+    def test_mmio_policy_python_c_sv_and_safety(self):
+        c = self.cfg
+        expected = [bool(e) for _, _, _, _, e in MMIO_POLICY_VECTORS]
+        py = pc.python_mmio_policy(MMIO_POLICY_VECTORS, c)
+        self.assertEqual(py, expected)
+        self.assertEqual(pc.run_c_mmio_policy(MMIO_POLICY_VECTORS), expected)
+        v = pc.find_verilator()
+        if not v:
+            self.skipTest("VERILATOR unavailable; run make policy-consistency")
+        self.assertEqual(pc.run_sv_mmio_policy(MMIO_POLICY_VECTORS, v), expected)
+        # Unified API checks: default RAM only; explicit UARTIBRD opt-in.
+        self.assertEqual(hp.validate_axi_reverse_access(c, 0x40000000, 4, 0),
+                         (True, "OKAY", "guest_ram RAM"))
+        self.assertEqual(hp.validate_axi_reverse_access(c, 0x09000024, 4, 0, False)[0], False)
+        self.assertEqual(hp.validate_axi_reverse_access(c, 0x09000024, 4, 0, True)[0], True)
+        self.assertEqual(hp.validate_axi_reverse_access(c, 0x09000024, 4, 1, True)[0], True)
+        self.assertEqual(hp.validate_axi_reverse_access(c, 0x09000024, 4, 1, True,
+                                                        wstrb_complete=False)[0], False)
+        self.assertEqual(hp.validate_axi_reverse_access(c, 0x09000028, 4, 0, True)[0], False)
+        self.assertEqual(hp.validate_axi_reverse_access(c, 0x0e000000, 4, 0, True)[0], False)
+        self.assertEqual(hp.validate_axi_reverse_access(c, 0x50000000, 4, 0, True)[0], False)
 
     def test_reverse_access_policy(self):
         c = self.cfg

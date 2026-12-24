@@ -32,7 +32,7 @@ DMA_SIMV=$HOME/.cache/qemu-sv-vcore/uvm/bin/simv_dma python3 sim/tests/test_dma_
 | PL011 UARTIBRD，经反向槽 7 | 0x09000024 | 0x09000028 |
 | 4 KiB SV 本地 RAM，仅供 DMA 访问 | 0x30000000 | 0x30001000 |
 
-SV 示例参数如下。QEMU 还需 `-global axi-proxy.reverse=on`。只有两侧都启用时，才可使用反向通道。
+SV 示例参数如下。QEMU 还需 `-global axi-proxy.reverse=on`。该测试访问 PL011 UARTIBRD，因此还需显式 `-global axi-proxy.reverse-mmio=on`（Sprint 2 AXI-07/08：反向 MMIO 默认关闭，白名单仅 UARTIBRD；`sim/tests/test_dma_route.py` 已传入）。只有两侧都启用时，才可使用反向通道。
 
 ```text
 +DPI_RAM_BASE=40000000 +DPI_RAM_SIZE=08000000

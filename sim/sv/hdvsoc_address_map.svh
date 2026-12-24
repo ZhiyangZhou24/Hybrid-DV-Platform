@@ -35,4 +35,14 @@ function automatic bit hdvsoc_reverse_async_policy_allowed(
       end_addr <= HDVSOC_RAM_BASE + HDVSOC_RAM_SIZE - 1) return 1'b1;
   return 1'b0;
 endfunction
+localparam longint unsigned HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_BASE = 64'h0000000009000024;
+localparam int HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_SIZE = 4;
+function automatic bit hdvsoc_reverse_mmio_policy_allowed(
+    input longint unsigned addr, input int size, input bit is_write,
+    input bit mmio_enabled);
+  if (!mmio_enabled) return 1'b0;
+  if (size != HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_SIZE) return 1'b0;
+  if (addr != HDVSOC_REVERSE_MMIO_PL011_UARTIBRD_BASE) return 1'b0;
+  return 1'b1;
+endfunction
 `endif

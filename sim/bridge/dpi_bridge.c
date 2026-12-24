@@ -38,6 +38,7 @@ enum {
 };
 static int g_reverse_mode;
 static int g_reverse_pending;
+static int g_reverse_mmio_enabled;
 static uint64_t g_reverse_pending_seq;
 
 static BridgeDev *slot_of(int dev)
@@ -326,11 +327,14 @@ static int reverse_args_valid(unsigned long long addr, int size, int write)
 /* First-round async reverse address policy (AXI-02): system-physical
  * guest RAM only; reject proxy re-entry (any overlap), cross-range/size
  * overflow and unlisted MMIO/GIC/secure addresses locally as DECERR. */
-static int reverse_async_policy_valid(unsigned long long addr, int size)
+static int reverse_async_policy_valid(unsigned long long addr, int size,
+                                       int is_write)
 {
-    if (!reverse_args_valid(addr, size, 0)) return 0;
+    if (!reverse_args_valid(addr, size, is_write)) return 0;
     /* Single-source policy generated from platform/address-map.json. */
-    return hdvsoc_reverse_async_policy_allowed((uint64_t)addr, (uint32_t)size);
+    if (hdvsoc_reverse_async_policy_allowed((uint64_t)addr, (uint32_t)size)) return 1;
+    return hdvsoc_reverse_mmio_policy_allowed((uint64_t)addr, (uint32_t)size,
+                                              is_write, g_reverse_mmio_enabled);
 }
 
 static void reverse_fault(BridgeDev *d, unsigned long long seq,
@@ -390,7 +394,7 @@ int dpi_bridge_reverse_try_submit(unsigned long long addr, int size, int is_writ
     if (!reverse_session_ok()) return DPI_REVERSE_ERR_ARG;
     if (g_reverse_mode == REVERSE_MODE_BLOCKING) return DPI_REVERSE_ERR_ARG;
     if (g_reverse_pending) return DPI_REVERSE_BUSY; /* no seq/ring change */
-    if (!reverse_async_policy_valid(addr, size) || (is_write != 0 && is_write != 1)) {
+    if (!reverse_async_policy_valid(addr, size, is_write)) {
         return AXI_RESP_DECERR;
     }
     d = &g_hdr->dev[BRIDGE_REVERSE_DEV];
@@ -446,6 +450,13 @@ int dpi_bridge_reverse_poll_response(unsigned long long seq,
     *resp = (int)r.resp;
     g_reverse_pending = 0;
     return 1;
+}
+
+int dpi_bridge_reverse_set_mmio(int enable)
+{
+    if (enable != 0 && enable != 1) return DPI_REVERSE_ERR_ARG;
+    g_reverse_mmio_enabled = enable;
+    return DPI_REVERSE_OK;
 }
 
 int dpi_bridge_reverse_status(void)

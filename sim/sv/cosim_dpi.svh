@@ -19,6 +19,7 @@ import "DPI-C" function int dpi_bridge_reverse_poll_response(
     input longint unsigned seq, output longint unsigned result, output int resp);
 import "DPI-C" function int dpi_bridge_reverse_status();
 import "DPI-C" function int dpi_bridge_reverse_abort(input longint unsigned seq);
+import "DPI-C" function int dpi_bridge_reverse_set_mmio(input int enable);
 
 /* --- control plane (register window transactions) --- */
 import "DPI-C" function int  dpi_bridge_attach(input string path, input int dev);

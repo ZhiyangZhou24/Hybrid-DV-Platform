@@ -27,6 +27,8 @@ VCORE_SIMV=$HOME/.cache/qemu-sv-vcore/uvm/bin/simv python3 sim/tests/test_revers
 
 > Sprint 1 / AXI-06 新增非阻塞 `dpi_bridge_reverse_try_submit/poll_response/status/abort` API 与单槽所有权规则，见 [bidirectional-axi.md](bidirectional-axi.md)；旧阻塞 `dpi_bridge_reverse` 保持兼容，用于既有参考回归。
 
+> Sprint 2 / AXI-07/08：MMIO 反向访问默认关闭；`axi-proxy.reverse-mmio=off` 时 QEMU 侧仅允许 guest RAM。显式 opt-in 需同时设置 QEMU `-global axi-proxy.reverse-mmio=on` 与 SV `dpi_bridge_reverse_set_mmio(1)`/后端 `mmio_enable=1`，白名单仅 PL011 UARTIBRD `0x09000024` 4 字节读写；详见 [axi-backend.md](axi-backend.md) 与 [axi-error-policy.md](axi-error-policy.md)。旧阻塞 API 与 P0-E 回归保留，P0-E/DMA route 启动器对 UARTIBRD 测试显式打开 `reverse-mmio=on`。
+
 
 [测试台](../sim/sv/dpi_bridge.sv) 在 attach 后、ready 前调用一次 `dpi_bridge_reverse_enable()`。等待 QEMU 接受握手后，由一个 SV 进程调用下面的阻塞函数。示例由 CPU 写入启动，天然满足握手完成条件。
 

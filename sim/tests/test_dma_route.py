@@ -64,7 +64,8 @@ class RouteTests(unittest.TestCase):
                "-object", f"memory-backend-file,id=ram,size=256M,mem-path={self.ram},share=on",
                "-m", "256", "-cpu", "cortex-a57", "-serial", f"file:{self.uart}",
                "-display", "none", "-monitor", "none", "-kernel", "guest/dma_route.elf",
-               "-global", f"axi-proxy.shm-path={self.shm}", "-global", "axi-proxy.reverse=on"]
+               "-global", f"axi-proxy.shm-path={self.shm}", "-global", "axi-proxy.reverse=on",
+               "-global", "axi-proxy.reverse-mmio=on"]
         if q:
             cmd += ["-accel", "tcg,thread=single", "-icount", "shift=4,sleep=off",
                     "-global", "axi-proxy.sync-mode=quantum",

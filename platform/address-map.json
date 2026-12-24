@@ -28,13 +28,21 @@
   },
   "axi": {
     "ports": 1,
-    "directions": ["M_AXI", "S_AXI"],
+    "directions": [
+      "M_AXI",
+      "S_AXI"
+    ],
     "max_outstanding_per_direction": 1,
     "aligned_single_beat": true,
     "data_bits": 64,
     "addr_bits": 32,
     "id_bits": 4,
-    "sizes_bytes": [1, 2, 4, 8],
+    "sizes_bytes": [
+      1,
+      2,
+      4,
+      8
+    ],
     "forward": {
       "addr_mode": "proxy_offset",
       "add_base_to_bfm": false
@@ -42,11 +50,35 @@
     "reverse": {
       "addr_mode": "system_physical",
       "allow_mmio_default": false,
-      "allowed_ram_ranges": ["guest_ram"],
-      "optional_mmio_ranges": ["pl011"],
+      "allowed_ram_ranges": [
+        "guest_ram"
+      ],
+      "optional_mmio_ranges": [
+        "pl011"
+      ],
       "allow_proxy_reentry": false,
       "max_outstanding": 1,
-      "retry": false
+      "retry": false,
+      "mmio_opt_in": {
+        "qemu_property": "axi-proxy.reverse-mmio",
+        "default_enabled": false,
+        "full_width_only": true,
+        "registers": [
+          {
+            "name": "pl011_uartibrd",
+            "base": "0x09000024",
+            "size": "0x00000004",
+            "range": "pl011",
+            "directions": [
+              "read",
+              "write"
+            ],
+            "full_width_only": true,
+            "opt_in": true,
+            "note": "PL011 UARTIBRD test register; read/write 4-byte full-width only"
+          }
+        ]
+      }
     },
     "debug": {
       "base_offset": "0xf000",
@@ -63,38 +95,64 @@
   },
   "ranges": [
     {
-      "name": "proxy_window", "base": "0x0e000000", "size": "0x00010000",
-      "kind": "proxy", "class": "operational",
+      "name": "proxy_window",
+      "base": "0x0e000000",
+      "size": "0x00010000",
+      "kind": "proxy",
+      "class": "operational",
       "note": "QEMU axi-proxy window; numerical overlap with VIRT_SECURE_MEM is incompatible with secure=on"
     },
     {
-      "name": "guest_ram", "base": "0x40000000", "size": "0x10000000",
-      "kind": "ram", "class": "operational", "reverse_default": true,
+      "name": "guest_ram",
+      "base": "0x40000000",
+      "size": "0x10000000",
+      "kind": "ram",
+      "class": "operational",
+      "reverse_default": true,
       "note": "Fixed 256 MiB guest RAM at QEMU virt 1 GiB (0x40000000..0x4fffffff, above PCIe MMIO 0x10000000..0x3efeffff); reverse system-physical address space, default reverse target"
     },
     {
-      "name": "pl011", "base": "0x09000000", "size": "0x00001000",
-      "kind": "mmio", "class": "operational", "reverse_default": false, "reverse_opt_in": true,
+      "name": "pl011",
+      "base": "0x09000000",
+      "size": "0x00001000",
+      "kind": "mmio",
+      "class": "operational",
+      "reverse_default": false,
+      "reverse_opt_in": true,
       "note": "PL011 UART0; reverse MMIO disabled by default, explicit opt-in only"
     },
     {
-      "name": "gic_dist", "base": "0x08000000", "size": "0x00010000",
-      "kind": "gic", "class": "qemu_fixed",
+      "name": "gic_dist",
+      "base": "0x08000000",
+      "size": "0x00010000",
+      "kind": "gic",
+      "class": "qemu_fixed",
       "note": "GICv3 distributor"
     },
     {
-      "name": "gic_redist", "base": "0x080a0000", "size": "0x00f60000",
-      "kind": "gic", "class": "qemu_fixed",
+      "name": "gic_redist",
+      "base": "0x080a0000",
+      "size": "0x00f60000",
+      "kind": "gic",
+      "class": "qemu_fixed",
       "note": "GICv3 redistributors"
     },
     {
-      "name": "gic_v2m", "base": "0x08020000", "size": "0x00001000",
-      "kind": "gic_v2m", "class": "incompatible_if_enabled", "requires_gic_version": 2,
+      "name": "gic_v2m",
+      "base": "0x08020000",
+      "size": "0x00001000",
+      "kind": "gic_v2m",
+      "class": "incompatible_if_enabled",
+      "requires_gic_version": 2,
       "note": "GICv2m MSI frame; SPI 48..111 conflicts with proxy SPI 48"
     },
     {
-      "name": "secure_ram", "base": "0x0e000000", "size": "0x01000000",
-      "kind": "secure_ram", "class": "incompatible_if_enabled", "requires_secure": true,
+      "name": "secure_ram",
+      "base": "0x0e000000",
+      "size": "0x01000000",
+      "kind": "secure_ram",
+      "class": "incompatible_if_enabled",
+      "requires_secure": true,
       "note": "VIRT_SECURE_MEM; 16 MiB secure RAM overlaps proxy window when secure=on"
     }
   ]

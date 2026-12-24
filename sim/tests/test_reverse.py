@@ -27,7 +27,8 @@ class ReverseTests(unittest.TestCase):
         cmd = [QEMU, "-M", "virt,uvm-proxy=on,gic-version=3", "-cpu", "cortex-a57",
                "-m", "256", "-display", "none", "-monitor", "none", "-serial", f"file:{self.uart}",
                "-kernel", "guest/reverse.elf", "-global", f"axi-proxy.shm-path={self.shm}",
-               "-global", "axi-proxy.reverse=" + ("on" if reverse else "off")]
+               "-global", "axi-proxy.reverse=" + ("on" if reverse else "off"),
+               "-global", "axi-proxy.reverse-mmio=" + ("on" if reverse else "off")]
         if q:
             cmd += ["-accel", "tcg,thread=single", "-icount", "shift=4,sleep=off",
                     "-global", "axi-proxy.sync-mode=quantum",

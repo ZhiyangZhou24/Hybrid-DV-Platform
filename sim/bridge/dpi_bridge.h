@@ -121,6 +121,11 @@ int dpi_bridge_reverse_poll_response(unsigned long long seq,
                                      unsigned long long *result, int *resp);
 int dpi_bridge_reverse_status(void);
 int dpi_bridge_reverse_abort(unsigned long long seq);
+/* Sprint 2 AXI-07/08 explicit MMIO opt-in (process-global, default off).
+ * 0=success, -2=invalid argument. Only the generated PL011 UARTIBRD whitelist
+ * is eligible; QEMU independently enforces axi-proxy.reverse-mmio and the
+ * same whitelist. */
+int dpi_bridge_reverse_set_mmio(int enable);
 
 /*
  * Legacy polling API for 32-bit IDs. Larger IDs receive DECERR.
