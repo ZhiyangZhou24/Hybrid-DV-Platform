@@ -1,27 +1,44 @@
 /*
- * qemu_soc_if.sv - CORE-03 reusable SystemVerilog interface bundle for
- * qemu_soc flat ports.  qemu_soc keeps its flat RTL ports (no UVM/DPI contract
- * change); top-levels can instantiate this interface and wire it to qemu_soc,
- * a DUT, and optional UVM monitors/drivers via virtual interfaces.
+ * qemu_soc_if.sv - reusable SystemVerilog interface bundle for qemu_soc.
  *
- * Directions are fixed by role:
+ * qemu_soc keeps its flat RTL ports; this interface groups the full M_AXI /
+ * S_AXI / IRQ / status contract so a DUT can be connected by wiring the
+ * interface signals only.  Directions are fixed by role:
  *   m_* : QEMU forward M_AXI master -> DUT AXI slave (32-bit proxy offset by
  *         default, or 64-bit system physical when configured);
  *   s_* : DUT reverse S_AXI master -> QEMU RAM/authorized MMIO backend
  *         (64-bit system physical byte addresses);
- *   irq : single DUT interrupt input; irq_level: synchronized observation.
+ *   irq[IRQ_LINES-1:0] : DUT interrupt inputs; irq_level: synchronized
+ *         observation levels.  IRQ_SIGNAL_BASE (qemu_soc parameter) selects
+ *         the contiguous bridge signal indices; default line0 is 56+DEV_ID.
+ *
+ * Modports: dut_side is the DUT view; qemu_side is the qemu_soc view.
  */
 interface qemu_soc_if #(
   parameter int M_ADDR_WIDTH = 32,
   parameter int S_ADDR_WIDTH = 64,
   parameter int DATA_WIDTH = 64,
-  parameter int ID_WIDTH = 4
+  parameter int ID_WIDTH = 4,
+  parameter int IRQ_LINES = 1
 ) (
   input logic aclk,
   input logic aresetn
 );
+  initial begin
+    if (!(M_ADDR_WIDTH == 32 || M_ADDR_WIDTH == 64))
+      $fatal(1, "qemu_soc_if: unsupported M_ADDR_WIDTH=%0d", M_ADDR_WIDTH);
+    if (!(S_ADDR_WIDTH == 32 || S_ADDR_WIDTH == 64))
+      $fatal(1, "qemu_soc_if: unsupported S_ADDR_WIDTH=%0d", S_ADDR_WIDTH);
+    if (DATA_WIDTH != 64)
+      $fatal(1, "qemu_soc_if: unsupported DATA_WIDTH=%0d", DATA_WIDTH);
+    if (ID_WIDTH < 1 || ID_WIDTH > 8)
+      $fatal(1, "qemu_soc_if: unsupported ID_WIDTH=%0d", ID_WIDTH);
+    if (IRQ_LINES < 1 || IRQ_LINES > 8)
+      $fatal(1, "qemu_soc_if: unsupported IRQ_LINES=%0d", IRQ_LINES);
+  end
+
   logic enable;
-  logic irq, irq_level;
+  logic [IRQ_LINES-1:0] irq, irq_level;
 
   /* Forward M_AXI: qemu_soc outputs -> DUT slave inputs. */
   logic [ID_WIDTH-1:0]     m_awid;
@@ -87,4 +104,64 @@ interface qemu_soc_if #(
   logic                    slave_fault;
   logic [31:0]             write_done_count, read_done_count, backend_req_count;
   logic [31:0]             slave_protocol_error_count;
+
+  modport dut_side (
+    input  aclk, aresetn, enable,
+    input  m_awid, m_awaddr, m_awlen, m_awsize, m_awburst, m_awprot,
+           m_awmaster_id, m_awattr, m_awvalid,
+    output m_awready,
+    input  m_wdata, m_wstrb, m_wlast, m_wvalid,
+    output m_wready,
+    output m_bid, m_bresp, m_bvalid,
+    input  m_bready,
+    input  m_arid, m_araddr, m_arlen, m_arsize, m_arburst, m_arprot,
+           m_armaster_id, m_arattr, m_arvalid,
+    output m_arready,
+    output m_rid, m_rdata, m_rresp, m_rlast, m_rvalid,
+    input  m_rready,
+    output s_awid, s_awaddr, s_awlen, s_awsize, s_awburst, s_awprot,
+           s_awmaster_id, s_awattr, s_awvalid,
+    input  s_awready,
+    output s_wdata, s_wstrb, s_wlast, s_wvalid,
+    input  s_wready,
+    input  s_bid, s_bresp, s_bvalid,
+    output s_bready,
+    output s_arid, s_araddr, s_arlen, s_arsize, s_arburst, s_arprot,
+           s_armaster_id, s_arattr, s_arvalid,
+    input  s_arready,
+    input  s_rid, s_rdata, s_rresp, s_rlast, s_rvalid,
+    output s_rready,
+    output irq,
+    input  irq_level
+  );
+
+  modport qemu_side (
+    input  aclk, aresetn, enable,
+    output m_awid, m_awaddr, m_awlen, m_awsize, m_awburst, m_awprot,
+           m_awmaster_id, m_awattr, m_awvalid,
+    input  m_awready,
+    output m_wdata, m_wstrb, m_wlast, m_wvalid,
+    input  m_wready,
+    input  m_bid, m_bresp, m_bvalid,
+    output m_bready,
+    output m_arid, m_araddr, m_arlen, m_arsize, m_arburst, m_arprot,
+           m_armaster_id, m_arattr, m_arvalid,
+    input  m_arready,
+    input  m_rid, m_rdata, m_rresp, m_rlast, m_rvalid,
+    output m_rready,
+    input  s_awid, s_awaddr, s_awlen, s_awsize, s_awburst, s_awprot,
+           s_awmaster_id, s_awattr, s_awvalid,
+    output s_awready,
+    input  s_wdata, s_wstrb, s_wlast, s_wvalid,
+    output s_wready,
+    output s_bid, s_bresp, s_bvalid,
+    input  s_bready,
+    input  s_arid, s_araddr, s_arlen, s_arsize, s_arburst, s_arprot,
+           s_armaster_id, s_arattr, s_arvalid,
+    output s_arready,
+    output s_rid, s_rdata, s_rresp, s_rlast, s_rvalid,
+    input  s_rready,
+    input  irq,
+    output irq_level
+  );
 endinterface

@@ -28,9 +28,9 @@ select_verilator "$WORK" "$REPO_ROOT"
   "$HERE/sv/axi_qemu_backend.sv" "$HERE/bridge/dpi_bridge.c" \
   -o "$WORK/axi_bidir_tb" > "$WORK/build.log" 2>&1 || {
     tail -80 "$WORK/build.log" >&2; exit 1; }
-"$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
+"$CC_A64" --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
   -fno-stack-protector -mgeneral-regs-only -c "$HERE/guest/start.S" -o "$WORK/start.o"
-"$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
+"$CC_A64" --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
   -fno-stack-protector -mgeneral-regs-only -c "$HERE/guest/axi_bidir.c" -o "$WORK/axi_bidir.o"
 "$LD_LLD" -T "$HERE/guest/link.ld" -o "$WORK/axi_bidir.elf" "$WORK/start.o" "$WORK/axi_bidir.o"
 SHM="$WORK/bridge"; UART="$WORK/uart.log"; META="$WORK/supervisor-meta.json"

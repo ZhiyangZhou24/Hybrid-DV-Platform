@@ -24,7 +24,12 @@ module qemu_soc #(
   parameter logic [63:0] M_DEBUG_BASE = 64'hF000,
   parameter bit S_MMIO_ENABLE = 1'b0,
   parameter logic [31:0] S_TIMEOUT_CYCLES = 32'd0,
-  parameter int DEV_ID = 0
+  parameter int DEV_ID = 0,
+  /* AXI-19 multi-IRQ: default 1 line preserves legacy dev IRQ signal bit
+   * (56 + DEV_ID).  For multiple lines, set IRQ_SIGNAL_BASE to the first
+   * bridge signal index (contiguous line i -> base+i; 0..63). */
+  parameter int IRQ_LINES = 1,
+  parameter int IRQ_SIGNAL_BASE = -1
 ) (
   input  logic aclk,
   input  logic aresetn,
@@ -104,9 +109,11 @@ module qemu_soc #(
   output logic                    s_rvalid,
   input  logic                    s_rready,
 
-  /* Single DUT IRQ input forwarded to QEMU GIC via DPI + synchronized level. */
-  input  logic irq,
-  output logic irq_level,
+  /* DUT IRQ inputs forwarded to QEMU GIC via DPI + synchronized levels.
+   * Default IRQ_LINES=1 is a 1-bit vector and remains wire-compatible with
+   * legacy single-IRQ .irq(dut_irq) / .irq_level(irq_level) connections. */
+  input  logic [IRQ_LINES-1:0] irq,
+  output logic [IRQ_LINES-1:0] irq_level,
 
   /* Observation/status outputs. */
   output logic                    finished,
@@ -134,6 +141,14 @@ module qemu_soc #(
       $fatal(1, "qemu_soc: unsupported ID_WIDTH=%0d (1..8)", ID_WIDTH);
     if (!S_MMIO_ENABLE && S_TIMEOUT_CYCLES != 0)
       $display("qemu_soc: note S_TIMEOUT_CYCLES=%0d applies to reverse backend timeouts", S_TIMEOUT_CYCLES);
+    if (!(IRQ_LINES >= 1 && IRQ_LINES <= 8))
+      $fatal(1, "qemu_soc: unsupported IRQ_LINES=%0d (must be 1..8)", IRQ_LINES);
+    if (IRQ_SIGNAL_BASE >= 0 && (IRQ_SIGNAL_BASE + IRQ_LINES > 64))
+      $fatal(1, "qemu_soc: IRQ_SIGNAL_BASE=%0d + IRQ_LINES=%0d exceeds bridge signal matrix 64",
+             IRQ_SIGNAL_BASE, IRQ_LINES);
+    if (IRQ_SIGNAL_BASE < 0 && (56 + DEV_ID + IRQ_LINES > 64))
+      $fatal(1, "qemu_soc: legacy IRQ base 56+DEV_ID=%0d + IRQ_LINES=%0d exceeds 64",
+             56 + DEV_ID, IRQ_LINES);
   end
 
   logic m_busy_unused;
@@ -215,29 +230,38 @@ module qemu_soc #(
     .timeout_cycles(S_TIMEOUT_CYCLES)
   );
 
-  /* Single IRQ: 2-flop level sync to aclk, reset clears QEMU IRQ line. */
-  logic irq_meta_q, irq_q, irq_dpi_q;
+  /* AXI-19 multi-IRQ: per-line 2-flop level sync to aclk, event/level pushed
+   * to the bridge at line-specific signal index; reset clears all QEMU IRQ
+   * lines owned by this qemu_soc instance.  Legacy IRQ_LINES=1/DEV_ID path
+   * maps to bridge signal bit 56+DEV_ID for backward compatibility. */
+  localparam int IRQ_SIG_BASE_EFF = (IRQ_SIGNAL_BASE >= 0) ? IRQ_SIGNAL_BASE
+                                                           : (56 + DEV_ID);
+  logic [IRQ_LINES-1:0] irq_meta_q, irq_q, irq_dpi_q;
   initial begin
-    irq_meta_q = 1'b0;
-    irq_q = 1'b0;
-    irq_dpi_q = 1'b0;
+    irq_meta_q = '0;
+    irq_q = '0;
+    irq_dpi_q = '0;
   end
   /* Plain always (not always_ff): the power-up initial block above also
    * initializes these regs, which VCS rejects for always_ff single-driver. */
   always @(posedge aclk or negedge aresetn) begin
     if (!aresetn) begin
-      irq_meta_q <= 1'b0;
-      irq_q <= 1'b0;
-      if (irq_dpi_q) begin
-        dpi_bridge_set_irq(DEV_ID, 0);
-        irq_dpi_q <= 1'b0;
+      irq_meta_q <= '0;
+      irq_q <= '0;
+      for (int i = 0; i < IRQ_LINES; i++) begin
+        if (irq_dpi_q[i]) begin
+          dpi_bridge_set_irq_at(IRQ_SIG_BASE_EFF + i, 0);
+          irq_dpi_q[i] <= 1'b0;
+        end
       end
     end else begin
       irq_meta_q <= irq;
       irq_q <= irq_meta_q;
-      if (irq_q != irq_dpi_q) begin
-        dpi_bridge_set_irq(DEV_ID, irq_q ? 1 : 0);
-        irq_dpi_q <= irq_q;
+      for (int i = 0; i < IRQ_LINES; i++) begin
+        if (irq_q[i] != irq_dpi_q[i]) begin
+          dpi_bridge_set_irq_at(IRQ_SIG_BASE_EFF + i, irq_q[i] ? 1 : 0);
+          irq_dpi_q[i] <= irq_q[i];
+        end
       end
     end
   end

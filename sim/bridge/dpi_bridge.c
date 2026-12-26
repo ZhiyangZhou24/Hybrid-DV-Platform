@@ -28,6 +28,18 @@ static BridgeHeader *g_hdr;
 static BridgeDev    *g_slot;
 static void         *g_ram;
 static size_t        g_ram_mapped;
+static uint64_t      g_ram_map_base;
+static uint64_t      g_ram_map_size;
+
+static void ram_unmap_internal(void)
+{
+    if (g_ram && g_ram_mapped)
+        munmap(g_ram, g_ram_mapped);
+    g_ram = NULL;
+    g_ram_mapped = 0;
+    g_ram_map_base = 0;
+    g_ram_map_size = 0;
+}
 
 /* Reverse API ownership and single outstanding async request (AXI-06).
  * ABI v3 slot 7 has no extra fields; this state is per simulator process. */
@@ -91,7 +103,9 @@ int dpi_bridge_attach(const char *path, int dev)
 
     /* The simulator side always starts first and initialises the bridge.
      * Reset everything so a stale shm file cannot leak old ring indices or
-     * signal state into a new run. */
+     * signal state into a new run.  Invalidating a previous RAM mapping too
+     * prevents a re-attach from reusing a stale mapping for a new session. */
+    ram_unmap_internal();
     memset(h, 0, sizeof(*h));
     h->magic = BRIDGE_MAGIC;
     h->version = BRIDGE_VERSION;
@@ -117,6 +131,10 @@ void dpi_bridge_set_ram(uint64_t base, uint64_t size)
     if (!g_hdr) {
         return;
     }
+    /* Mapping is bound to the declared base/length at map time; changing
+     * either invalidates the old mapping (INC-05). */
+    if (g_ram && (base != g_ram_map_base || size != g_ram_map_size))
+        ram_unmap_internal();
     g_hdr->ram_base = base;
     g_hdr->ram_size = size;
 }
@@ -126,58 +144,75 @@ int dpi_bridge_ram_map(const char *path)
     int fd;
     struct stat st;
     void *p;
+    uint64_t want_base, want_size;
 
+    /* A failed remap must not leave a previous mapping usable under the old
+     * declaration. */
+    ram_unmap_internal();
     if (!g_hdr || g_hdr->ram_size == 0) {
         return -1;
     }
+    want_base = g_hdr->ram_base;
+    want_size = g_hdr->ram_size;
     fd = open(path, O_RDWR);
     if (fd < 0) {
         fprintf(stderr, "[dpi_bridge] open(%s) failed: %s\n",
                 path, strerror(errno));
         return -2;
     }
-    if (fstat(fd, &st) < 0 || (uint64_t)st.st_size < g_hdr->ram_size) {
+    if (fstat(fd, &st) < 0 || (uint64_t)st.st_size < want_size) {
         fprintf(stderr, "[dpi_bridge] %s too small: %lld < %llu\n",
-                path, (long long)st.st_size, (unsigned long long)g_hdr->ram_size);
+                path, (long long)st.st_size, (unsigned long long)want_size);
         close(fd);
         return -3;
     }
-    p = mmap(NULL, g_hdr->ram_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    p = mmap(NULL, (size_t)want_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (p == MAP_FAILED) {
         return -4;
     }
     g_ram = p;
-    g_ram_mapped = (size_t)g_hdr->ram_size;
+    g_ram_mapped = (size_t)want_size;
+    g_ram_map_base = want_base;
+    g_ram_map_size = want_size;
     return 0;
 }
 
 void *dpi_bridge_ram_ptr(void)
 {
+    if (!g_ram || !g_hdr || g_hdr->ram_base != g_ram_map_base ||
+        g_hdr->ram_size != g_ram_map_size || g_ram_map_size != g_ram_mapped)
+        return NULL;
     return g_ram;
 }
 
 uint64_t dpi_bridge_ram_base(void)
 {
+    if (g_ram && g_hdr && g_hdr->ram_base == g_ram_map_base &&
+        g_hdr->ram_size == g_ram_map_size)
+        return g_ram_map_base;
     return g_hdr ? g_hdr->ram_base : 0;
 }
 
 uint64_t dpi_bridge_ram_size(void)
 {
-    return g_hdr ? g_hdr->ram_size : (uint64_t)g_ram_mapped;
+    if (g_ram && g_hdr && g_hdr->ram_base == g_ram_map_base &&
+        g_hdr->ram_size == g_ram_map_size)
+        return g_ram_map_size;
+    return g_hdr ? g_hdr->ram_size : 0;
 }
 
 int dpi_bridge_ram_valid(uint64_t off, uint64_t len)
 {
-    uint64_t size;
-
-    if (!g_ram || !g_hdr) {
+    /* Both the actual mapped length and the current declared session range
+     * must agree; declaration changes invalidate the old mapping. */
+    if (!g_ram || !g_hdr || g_ram_mapped == 0 ||
+        g_hdr->ram_base != g_ram_map_base ||
+        g_hdr->ram_size != g_ram_map_size ||
+        g_ram_map_size != g_ram_mapped)
         return 0;
-    }
-    size = g_hdr->ram_size;
-    if (off > size || len > size - off) {
+    if (off > g_ram_mapped || len > g_ram_mapped - off)
         return 0;
-    }
     return 1;
 }
 
@@ -229,6 +264,23 @@ void dpi_bridge_ram_write32(uint64_t off, uint32_t data, uint32_t strb)
             ((uint8_t *)g_ram)[off + i] = (uint8_t)(data >> (8 * i));
         }
     }
+}
+
+int dpi_bridge_ram_read_byte(uint64_t off)
+{
+    if (!dpi_bridge_ram_valid(off, 1)) {
+        return -1;
+    }
+    return (int)((uint8_t *)g_ram)[off];
+}
+
+int dpi_bridge_ram_write_byte(uint64_t off, unsigned data)
+{
+    if (!dpi_bridge_ram_valid(off, 1)) {
+        return -1;
+    }
+    ((uint8_t *)g_ram)[off] = (uint8_t)(data & 0xffu);
+    return 0;
 }
 
 int dpi_bridge_ram_load_file(const char *path, uint64_t off)
@@ -715,15 +767,13 @@ long long unsigned dpi_bridge_get_signal_mask(void)
                 &g_hdr->signals.qemu_to_sv_level, __ATOMIC_ACQUIRE);
 }
 
-void dpi_bridge_set_irq(int dev, int level)
+void dpi_bridge_set_irq_at(int idx, int level)
 {
-    int idx;
     uint64_t mask, old;
 
-    if (!g_hdr || dev < 0 || dev >= BRIDGE_MAX_DEV) {
+    if (!g_hdr || idx < 0 || idx >= BRIDGE_MAX_SIGNALS) {
         return;
     }
-    idx = BRIDGE_IRQ_BASE + dev;
     mask = 1ULL << idx;
     if (level) {
         old = __atomic_fetch_or(&g_hdr->signals.sv_to_qemu_level, mask,
@@ -740,6 +790,32 @@ void dpi_bridge_set_irq(int dev, int level)
         __atomic_fetch_add(&g_hdr->signals.sv_to_qemu_seq, 1u,
                            __ATOMIC_RELEASE);
     }
+}
+
+void dpi_bridge_set_irq(int dev, int level)
+{
+    if (!g_hdr || dev < 0 || dev >= BRIDGE_MAX_DEV) {
+        return;
+    }
+    dpi_bridge_set_irq_at(BRIDGE_IRQ_BASE + dev, level);
+}
+
+int dpi_bridge_get_sv_signal(int idx)
+{
+    if (!g_hdr || idx < 0 || idx >= BRIDGE_MAX_SIGNALS) {
+        return 0;
+    }
+    return (int)((__atomic_load_n(&g_hdr->signals.sv_to_qemu_level,
+                                  __ATOMIC_ACQUIRE) >> idx) & 1ULL);
+}
+
+unsigned dpi_bridge_get_sv_signal_events(int idx)
+{
+    if (!g_hdr || idx < 0 || idx >= BRIDGE_MAX_SIGNALS) {
+        return 0;
+    }
+    return (unsigned)__atomic_load_n(&g_hdr->signals.sv_to_qemu_events[idx],
+                                     __ATOMIC_ACQUIRE);
 }
 
 int dpi_bridge_get_signal(int idx)

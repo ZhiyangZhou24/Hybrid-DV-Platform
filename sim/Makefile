@@ -37,8 +37,8 @@ PERF_BRIDGE_DEP  := $(PERF_BRIDGE_DIR)/tb_perf_bridge.sv $(C_SRCS) \
 # bare-metal AArch64 guest (uses clang + lld, no libc)
 CC_A64  ?= clang
 LD_LLD  ?= $(shell command -v ld.lld 2>/dev/null || { test -x $(CURDIR)/../../.deps/bin/ld.lld && echo $(CURDIR)/../../.deps/bin/ld.lld; } || echo ld.lld)
-A64_CFLAGS ?= --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
-              -fno-stack-protector -mgeneral-regs-only
+A64_CFLAGS ?= --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
+              -fno-stack-protector -mgeneral-regs-only -I$(CURDIR)/../shared
 
 PLUSARGS ?=
 
@@ -155,6 +155,10 @@ bridge-restart-test: tests/test_bridge_restart tests/test_bridge_lifecycle
 tests/test_abi_negative: tests/test_abi_negative.c bridge/dpi_bridge.c bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -I$(CURDIR)/../shared -Ibridge -o $@ \
 		tests/test_abi_negative.c $(C_SRCS)
+
+tests/test_abi_v4: tests/test_abi_v4.c ../shared/bridge_abi_v4.h
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -pthread -I$(CURDIR)/../shared -o $@ \
+		tests/test_abi_v4.c
 
 tests/test_abi_order: tests/test_abi_order.c bridge/dpi_bridge.c bridge/dpi_bridge.h ../shared/bridge_abi.h $(HDVSOC_ADDR_MAP_H)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -I$(CURDIR)/../shared -Ibridge -o $@ \

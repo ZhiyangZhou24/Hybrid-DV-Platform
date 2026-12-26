@@ -130,6 +130,8 @@ class InstanceConfig:
         self.proxy_size = int(data["proxy_size"])
         self.address_map_path = Path(data.get("address_map_path", str(hdvsoc_platform.MAP_PATH))).resolve(strict=False)
         self.address_map_sha256 = data["address_map_sha256"]
+        self.default_bridge_size = int(data.get("default_bridge_size", 4096))
+        self.socket_path_limit = int(data.get("socket_path_limit", 100))
         # CORE-R3-01: one global per-user lock namespace for every root.
         self.lock_dir = GLOBAL_LOCK_ROOT
         self.signature = data.get("signature", "")
@@ -230,8 +232,9 @@ class InstanceConfig:
             raise InstanceConflict("log_dir must differ from base_dir")
         # Socket bind path and staging path must fit sockaddr_un limit.
         for label, p in (("socket", self.socket_path), ("socket_stage", self._stages["socket"])):
-            if len(str(p).encode()) >= 100:
-                raise InstanceError(f"Unix socket path too long ({len(str(p).encode())} >= 100): {p}")
+            if len(str(p).encode()) >= self.socket_path_limit:
+                raise InstanceError(
+                    f"Unix socket path too long ({len(str(p).encode())} >= {self.socket_path_limit}): {p}")
         # Existing hardlink/inode aliases among this config's resources.
         inodes = {}
         for role, p in allp.items():
@@ -268,8 +271,6 @@ class InstanceConfig:
         socket_p = _norm_path(socket_path, root_p) if socket_path is not None else base / "bridge.sock"
         log_p = _norm_path(log_dir, root_p) if log_dir is not None else base / "logs"
         manifest_p = base / "instance.json"
-        if len(str(socket_p).encode()) >= 100:
-            raise InstanceError(f"Unix socket path too long ({len(str(socket_p).encode())} >= 100): {socket_p}")
         try:
             cfg = hdvsoc_platform.load_config()
             ranges = hdvsoc_platform.validate_map(cfg)
@@ -278,6 +279,13 @@ class InstanceConfig:
                 raise InstanceError(f"platform address map validation failed: {exc}") from exc
             cfg = hdvsoc_platform.load_config()
             ranges = hdvsoc_platform._ranges_by_name(cfg)
+        ncfg = hdvsoc_platform.normalize_config(cfg)
+        inst_defaults = ncfg.get("platform", {}).get("instance", {})
+        socket_limit = int(inst_defaults.get("socket_path_limit", 100))
+        default_bridge_size = int(inst_defaults.get("bridge_size", 4096))
+        if len(str(socket_p).encode()) >= socket_limit:
+            raise InstanceError(
+                f"Unix socket path too long ({len(str(socket_p).encode())} >= {socket_limit}): {socket_p}")
         map_path = hdvsoc_platform.MAP_PATH
         data = {
             "schema": cls.schema,
@@ -298,6 +306,8 @@ class InstanceConfig:
             "proxy_size": ranges["proxy_window"]["size"],
             "address_map_path": str(map_path),
             "address_map_sha256": _sha256_file(map_path),
+            "default_bridge_size": default_bridge_size,
+            "socket_path_limit": socket_limit,
             "lock_dir": str(GLOBAL_LOCK_ROOT),
             "signature": signature,
         }
@@ -340,6 +350,8 @@ class InstanceConfig:
             "proxy_size": self.proxy_size,
             "address_map_path": str(self.address_map_path),
             "address_map_sha256": self.address_map_sha256,
+            "default_bridge_size": self.default_bridge_size,
+            "socket_path_limit": self.socket_path_limit,
             "lock_dir": str(self.lock_dir),
             "aux_paths": {r: {"stage": str(self._stages[r]), "backup": str(self._backups[r])}
                           for r in FINAL_ROLES},
@@ -908,8 +920,10 @@ class InstanceConfig:
                 pass
         self._created_dirs.clear()
 
-    def initialize(self, signature: str = None, bridge_size: int = 4096) -> "InstanceConfig":
+    def initialize(self, signature: str = None, bridge_size: int = None) -> "InstanceConfig":
         """Acquire global locks, preflight, stage, backup/replace, or rollback."""
+        if bridge_size is None:
+            bridge_size = self.default_bridge_size
         if self._initialized:
             raise InstanceError("instance already initialized in this object")
         if signature is not None:

@@ -7,7 +7,7 @@
     .global _start
 _start:
     msr     spsel, #1              /* use SP_EL1 at EL1 */
-    ldr     x0, =0x4ff00000        /* stack top, RAM is 0x40000000..0x50000000 */
+    ldr     x0, =0x47e00000        /* stack top inside >=128 MiB configurable RAM */
     mov     sp, x0
     bl      main
 1:  wfe

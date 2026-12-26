@@ -62,5 +62,8 @@ import "DPI-C" function int dpi_bridge_observe_tick(input longint unsigned time_
 import "DPI-C" function void dpi_bridge_set_sim_time(input longint unsigned time_ps);
 
 import "DPI-C" function void dpi_bridge_set_irq(input int dev, input int level);
+import "DPI-C" function void dpi_bridge_set_irq_at(input int idx, input int level);
+import "DPI-C" function int  dpi_bridge_get_sv_signal(input int idx);
+import "DPI-C" function int unsigned dpi_bridge_get_sv_signal_events(input int idx);
 
 `endif

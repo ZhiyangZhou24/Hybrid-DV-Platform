@@ -1,10 +1,21 @@
-/* Generated from platform/address-map.json. Do not edit. */
-/* Supported first round: QEMU virt, GICv3, secure=off, gicv2m=off. */
+/* Generated from platform config (hdvp-qemu-virt-gicv3-ns). Do not edit. */
+/* Profile: default; QEMU virt, GICv3, secure=off, gicv2m=off. */
 / {
     hdvsoc_proxy: vcore-proxy@e000000 {
         compatible = "hdvp,vcore-proxy";
-        reg = <0x0 0x0xe000000 0x0 0x0x10000>;
+        reg = <0x0 0xe000000 0x0 0x10000>;
         interrupts = <0 0x30 4>;
+        hdvsoc,platform-profile = "default";
+        hdvsoc,cpu-count = <1>;
+        hdvsoc,cpu-model = "cortex-a57";
+        hdvsoc,axi-m-addr-bits = <32>;
+        hdvsoc,axi-s-addr-bits = <64>;
+        hdvsoc,axi-data-bits = <64>;
+        hdvsoc,axi-id-bits = <4>;
+        hdvsoc,irq-count = <1>;
+        hdvsoc,irq-names = "irq0";
+        hdvsoc,irq-signals = <56>;
+        hdvsoc,irq-triggers = "level";
         hdvsoc,forward-addr-mode = "proxy-offset";
         hdvsoc,forward-add-base-to-bfm = <0>;
         hdvsoc,reverse-addr-mode = "system-physical";

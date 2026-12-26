@@ -35,6 +35,7 @@ ucli.key
 *.swo
 /sim/tests/test_reverse_transport
 /sim/tests/test_abi_negative
+/sim/tests/test_abi_v4
 /sim/tests/test_abi_order
 /sim/tests/test_axi_proxy_mt
 /sim/tests/signal_mock

@@ -9,7 +9,7 @@ export CC_A64 ?= clang
 export LD_LLD ?= $(shell command -v ld.lld 2>/dev/null || echo ld.lld)
 NEG_OUT ?=
 
-.PHONY: check check-full deps prepare-qemu qemu dma bridge-selftest validator l0 platform-check policy-consistency incremental-deps-test reverse-transport reverse-async reverse-async-qemu reverse-async-negatives axi-sprint1-check axi-interface-check axi-master-test axi-slave-test axi-backend-test axi-bidir-test axi-random-test axi-sprint2-check axi-soc-test axi-example-test axi-concurrency-check axi-linux-test axi-sprint3-check axi-soc-mmio-test axi-core-test axi-core-process-test axi-vcs-test axi-vcs-negatives axi-core-check axi-linux-early-exit-test axi-instance-isolation-test axi18-real-multi-test clean
+.PHONY: check check-full deps prepare-qemu qemu dma bridge-selftest validator l0 platform-check policy-consistency incremental-deps-test reverse-transport reverse-async reverse-async-qemu reverse-async-negatives axi-sprint1-check axi-interface-check axi-master-test axi-slave-test axi-backend-test axi-bidir-test axi-random-test axi-sprint2-check axi-soc-test axi-example-test axi-concurrency-check axi-linux-test axi-sprint3-check axi-soc-mmio-test axi-core-test axi-core-process-test axi-vcs-test axi-vcs-negatives axi19-multi-irq-test axi-platform-multi-dut-test qemu-irq-race-test abi-v4-test axi13-burst-test axi14-multi-outstanding-test axi15-direct-ram-test axi16-differential-test axi17-multi-port-test axi12-17-check axi-core-check axi-linux-early-exit-test axi-instance-isolation-test axi18-real-multi-test clean
 
 check:
 	$(MAKE) -C sim bridge/test_bridge
@@ -153,6 +153,59 @@ axi-core-test:
 	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(abspath $(VERILATOR))" >&2; exit 1; }
 	./sim/run_axi_core_verilator.sh
 
+# AXI-19 multi-line IRQ bridge unit + real QEMU GICv3 integration (4 lines).
+axi19-multi-irq-test:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/run_axi19_multi_irq_verilator.sh
+	@test -x "$(abspath $(QEMU_BIN))" || { echo "ERROR: QEMU_BIN not executable: $(QEMU_BIN)" >&2; exit 1; }
+	./sim/run_axi19_real_irq_verilator.sh
+	./sim/tests/test_axi19_parallel_isolation.sh
+	python3 sim/tests/test_axi19_config_matrix.py
+	QEMU_BIN="$(abspath $(QEMU_BIN))" python3 sim/tests/test_qemu_irq_race.py
+
+# AXI-12..17 feature development tests (C header ABI v4 + Verilator BFMs).
+abi-v4-test:
+	$(MAKE) -C sim tests/test_abi_v4
+	./sim/tests/test_abi_v4
+
+axi13-burst-test:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(abspath $(VERILATOR))" >&2; exit 1; }
+	./sim/run_axi13_burst_verilator.sh
+
+axi14-multi-outstanding-test:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(abspath $(VERILATOR))" >&2; exit 1; }
+	./sim/run_axi14_multi_outstanding_verilator.sh
+
+axi15-direct-ram-test:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(abspath $(VERILATOR))" >&2; exit 1; }
+	./sim/run_axi15_direct_ram_verilator.sh
+
+axi16-differential-test:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(abspath $(VERILATOR))" >&2; exit 1; }
+	./sim/run_axi16_differential_verilator.sh
+
+axi17-multi-port-test:
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(abspath $(VERILATOR))" >&2; exit 1; }
+	./sim/run_axi17_multi_port_verilator.sh
+
+axi12-17-check: abi-v4-test axi13-burst-test axi14-multi-outstanding-test \
+	axi15-direct-ram-test axi16-differential-test axi17-multi-port-test
+
+# PLAT-03: default observer=off, 2-vCPU concurrent MMIO vs IRQ timer/BH race.
+qemu-irq-race-test:
+	@test -x "$(abspath $(QEMU_BIN))" || { echo "ERROR: QEMU_BIN not executable: $(abspath $(QEMU_BIN))" >&2; exit 1; }
+	QEMU_BIN="$(abspath $(QEMU_BIN))" python3 sim/tests/test_qemu_irq_race.py
+
+# P0 standard multi-DUT entry: same qemu_soc/qemu_soc_if/launch flow,
+# switching DUT wiring (soc/dma) and platform config (default/alt).
+axi-platform-multi-dut-test:
+	@test -x "$(abspath $(QEMU_BIN))" || { echo "ERROR: QEMU_BIN not executable: $(QEMU_BIN)" >&2; exit 1; }
+	@test -x "$(abspath $(VERILATOR))" || { echo "ERROR: VERILATOR not executable: $(VERILATOR)" >&2; exit 1; }
+	./sim/run_platform_multi_dut_verilator.sh soc
+	./sim/run_platform_multi_dut_verilator.sh dma
+	./sim/run_platform_multi_dut_verilator.sh soc platform/address-map-alt.json
+	./sim/run_platform_multi_dut_verilator.sh dma platform/address-map-alt.json
+
 # CORE-01 supervisor positive/negative lifecycle tests (fake pair, no assets).
 axi-core-process-test:
 	python3 sim/tests/test_sim_supervisor.py
@@ -180,7 +233,7 @@ axi-vcs-negatives:
 # kernel/initramfs assets; Linux launch negative is axi-linux-early-exit-test.
 axi-core-check: platform-check policy-consistency incremental-deps-test \
 	axi-sprint2-check reverse-transport reverse-async reverse-async-qemu reverse-async-negatives \
-	axi-soc-test axi-example-test axi-soc-mmio-test axi-core-test axi-core-process-test axi-instance-isolation-test axi18-real-multi-test axi-vcs-test
+	axi-soc-test axi-example-test axi-soc-mmio-test axi-core-test axi-core-process-test axi-instance-isolation-test axi18-real-multi-test axi-vcs-test axi19-multi-irq-test axi-platform-multi-dut-test axi12-17-check
 	@test -x "$(abspath $(QEMU_BIN))" || { echo "ERROR: QEMU_BIN not executable: $(abspath $(QEMU_BIN))" >&2; exit 1; }
 	$(MAKE) -C sim qemu-smp-overlap-test
 	./sim/tests/test_axi_peer_exit_negative.sh

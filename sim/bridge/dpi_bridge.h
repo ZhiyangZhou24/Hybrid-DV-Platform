@@ -37,6 +37,11 @@ uint64_t dpi_bridge_ram_read64(uint64_t off);
 void     dpi_bridge_ram_write64(uint64_t off, uint64_t data, uint64_t strb);
 uint32_t dpi_bridge_ram_read32(uint64_t off);
 void     dpi_bridge_ram_write32(uint64_t off, uint32_t data, uint32_t strb);
+/* Byte-level shared RAM access for AXI-15 direct RAM backend (SV -> C only).
+ * read returns 0..255, or -1 if unmapped/out of range; write returns 0 on
+ * success or -1 on invalid range. */
+int      dpi_bridge_ram_read_byte(uint64_t off);
+int      dpi_bridge_ram_write_byte(uint64_t off, unsigned data);
 /* Backdoor file load/dump into mapped shared RAM at offset @off. */
 int      dpi_bridge_ram_load_file(const char *path, uint64_t off);
 int      dpi_bridge_ram_dump_file(const char *path, uint64_t off, uint64_t len);
@@ -168,6 +173,10 @@ long long unsigned dpi_bridge_get_signal_mask(void);
 
 /* SV IRQ for device N uses reserved signal line 56 + N. */
 void dpi_bridge_set_irq(int dev, int level);
+/* Explicit bridge signal index IRQ setter (AXI-19 multi-line IRQ). */
+void dpi_bridge_set_irq_at(int idx, int level);
+int dpi_bridge_get_sv_signal(int idx);
+unsigned dpi_bridge_get_sv_signal_events(int idx);
 
 /* Publish the simulator virtual time (picoseconds) into the bridge header. */
 /* 0 advertise, 1 complete, 2 abort after DUT reset. */

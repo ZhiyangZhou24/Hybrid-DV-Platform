@@ -23,5 +23,8 @@ import "DPI-C" function int unsigned dpi_bridge_ram_read32(input longint unsigne
 import "DPI-C" function void         dpi_bridge_ram_write32(input longint unsigned off,
                                                            input int unsigned data,
                                                            input int unsigned strb);
+import "DPI-C" function int          dpi_bridge_ram_read_byte(input longint unsigned off);
+import "DPI-C" function int          dpi_bridge_ram_write_byte(input longint unsigned off,
+                                                              input int unsigned data);
 
 `endif

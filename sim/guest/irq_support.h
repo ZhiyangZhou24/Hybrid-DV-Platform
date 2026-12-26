@@ -1,23 +1,29 @@
-/* Shared EL1 interrupt support for single-translation-unit test guests. */
+/* Shared EL1 interrupt support for single-translation-unit test guests.
+ * IRQ line/INTID/trigger come from generated hdvsoc_platform_config.h so a
+ * platform profile with shifted SPI/INTID or edge/level trigger is honored
+ * instead of hard-coding INTID 80 (PLAT-05). */
 #pragma once
+#include "hdvsoc_platform_config.h"
+#include "hdvsoc_address_map.h"
 typedef unsigned int  u32;
 typedef unsigned long u64;
 
 #define UART0_BASE 0x09000000UL
 #define UART_DR    0x00
 #define UART_FR    0x18
-#define DUT_BASE   0x0e000000UL
+#define DUT_BASE   HDVSOC_PROXY_BASE
 #define GICD_BASE  0x08000000UL
 #define GICR_BASE  0x080A0000UL
 
-#define INTID_DUT  80u          /* SPI 48 -> INTID 32 + 48 */
+#define INTID_DUT  (hdvsoc_irq_lines[0].intid)
+#define DUT_IRQ_LINE 0
 #define GICD_CTLR  0x000u
 #define GICR_WAKER 0x014u
 
 extern char vectors[];
 
-volatile u32 g_irq_count;
-volatile u32 g_last_intid;
+volatile u32 g_irq_count __attribute__((aligned(16)));
+volatile u32 g_last_intid __attribute__((aligned(16)));
 
 static inline void uart_putc(char c)
 {
@@ -75,14 +81,25 @@ static void gic_init(void)
     while (gicr[GICR_WAKER / 4] & (1u << 2))
         ;                                  /* wait ChildrenAsleep == 0 */
 
-    /* 2. distributor: INTID 80 (SPI 48) configured as Group 1, prio 0 */
-    gicd[GICD_CTLR / 4] = 0;
-    gicd[(0x080u + 4u * 2u) / 4] = (1u << 16);   /* GICD_IGROUPR2 bit16 */
-    gicd[0x450u / 4] = 0;                        /* GICD_IPRIORITYR[80..83] = 0 */
+    /* 2. distributor: configured line0 INTID as Group 1, prio 0.
+     * Compute word/bit dynamically; SPI96+ => INTID128+ uses word >= 4. */
+    {
+        u32 intid = hdvsoc_irq_lines[DUT_IRQ_LINE].intid;
+        u32 word = intid / 32u;
+        u32 bit = intid % 32u;
+        u32 cfg_word = intid / 16u;
+        u32 cfg_pos = intid % 16u;
+        int edge = hdvsoc_irq_lines[DUT_IRQ_LINE].trigger_edge;
 #ifdef VCORE_IRQ_EDGE
-    gicd[0xc14u / 4] |= 2u; /* GICD_ICFGR5, INTID 80 rising edge */
+        edge = 1;
 #endif
-    gicd[(0x100u + 4u * 2u) / 4] = (1u << 16);   /* GICD_ISENABLER2 bit16 */
+        gicd[GICD_CTLR / 4] = 0;
+        gicd[(0x080u + 4u * word) / 4] = (1u << bit);
+        *(volatile unsigned char *)(GICD_BASE + 0x400u + intid) = 0;
+        if (edge)
+            gicd[(0xc00u + 4u * cfg_word) / 4] |= (1u << (2u * cfg_pos + 1u));
+        gicd[(0x100u + 4u * word) / 4] = (1u << bit);
+    }
     /* DS=1: ARE is RAO/WI, only EnableGrp1NS (bit1) is writable */
     gicd[GICD_CTLR / 4] = (1u << 1);
 
@@ -98,6 +115,14 @@ static void gic_init(void)
     asm volatile("isb" ::: "memory");
 }
 
+static void gic_mask_dut_line(int enable)
+{
+    volatile u32 *gicd = (volatile u32 *)GICD_BASE;
+    u32 intid = hdvsoc_irq_lines[DUT_IRQ_LINE].intid;
+    u32 w = intid / 32u, bit = 1u << (intid % 32u);
+    gicd[((enable ? 0x100u : 0x180u) + 4u * w) / 4] = bit;
+}
+
 void bad_exc_handler(void)
 {
     uart_puts("[guest] UNEXPECTED EXCEPTION\n");
@@ -108,15 +133,34 @@ void bad_exc_handler(void)
 void irq_handler(void)
 {
     u32 iar = gic_iar1();
+    int edge;
 
     g_last_intid = iar;
     if (iar >= 1020u)
         return;                            /* spurious */
     if (iar == INTID_DUT) {
-        *(volatile u32 *)(DUT_BASE + 0x40) = 0;   /* clear DUT irq */
-        g_irq_count++;
+        edge = hdvsoc_irq_lines[DUT_IRQ_LINE].trigger_edge;
+#ifdef VCORE_IRQ_EDGE
+        edge = 1;
+#endif
+        if (!edge) {
+            /* Level ISR: mask while clearing source and let async QEMU BH
+             * lower the GIC line before unmask; avoids legitimate re-pending
+             * before EOI (directed race test still catches stale re-assert). */
+            gic_mask_dut_line(0);
+            *(volatile u32 *)(DUT_BASE + 0x40) = 0;
+            gic_eoir1(iar);
+            for (volatile int i = 0; i < 20000; i++) ;
+            g_irq_count++;
+            gic_mask_dut_line(1);
+        } else {
+            *(volatile u32 *)(DUT_BASE + 0x40) = 0;
+            g_irq_count++;
+            gic_eoir1(iar);
+        }
+    } else {
+        gic_eoir1(iar);
     }
-    gic_eoir1(iar);
 }
 
 static int wait_count(u32 want)

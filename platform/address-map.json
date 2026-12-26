@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "name": "hdvp-qemu-virt-gicv3-ns",
   "abi_version": 3,
   "qemu": {
@@ -24,7 +24,9 @@
     "virt_gic_v2m_base": "0x08020000",
     "virt_gic_v2m_size": "0x00001000",
     "virt_gic_v2m_spi_start": 48,
-    "num_gicv2m_spis": 64
+    "num_gicv2m_spis": 64,
+    "cpu_model": "cortex-a57",
+    "cpu_count": 1
   },
   "axi": {
     "ports": 1,
@@ -34,9 +36,11 @@
     ],
     "max_outstanding_per_direction": 1,
     "aligned_single_beat": true,
+    "m_addr_bits": 32,
+    "s_addr_bits": 64,
     "data_bits": 64,
-    "addr_bits": 32,
     "id_bits": 4,
+    "addr_bits": 32,
     "sizes_bytes": [
       1,
       2,
@@ -91,7 +95,18 @@
     "proxy_spi": 48,
     "vcore_intid": 80,
     "gicv2m_spi_start": 48,
-    "num_gicv2m_spis": 64
+    "num_gicv2m_spis": 64,
+    "lines": [
+      {
+        "name": "irq0",
+        "spi": 48,
+        "intid": 80,
+        "signal": 56,
+        "trigger": "level",
+        "active_level": "high",
+        "enabled": true
+      }
+    ]
   },
   "ranges": [
     {
@@ -155,5 +170,14 @@
       "requires_secure": true,
       "note": "VIRT_SECURE_MEM; 16 MiB secure RAM overlaps proxy window when secure=on"
     }
-  ]
+  ],
+  "platform": {
+    "profile": "default",
+    "description": "Default QEMU virt GICv3 non-secure reference platform",
+    "instance": {
+      "bridge_size": 4096,
+      "socket_path_limit": 100,
+      "resource_isolation": true
+    }
+  }
 }

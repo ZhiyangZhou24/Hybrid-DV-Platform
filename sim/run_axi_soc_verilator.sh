@@ -9,8 +9,9 @@ source "$HERE/verilator_env.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hdvp-axi-soc-XXXXXX")"
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
-python3 "$REPO_ROOT/scripts/qemu-platform-guard.py" \
-  --ram-base 0x40000000 --ram-size 0x10000000 >/dev/null
+CONFIG="${AXI_PLATFORM_CONFIG:-$REPO_ROOT/platform/address-map.json}"
+python3 "$REPO_ROOT/scripts/qemu-platform-guard.py" --config "$CONFIG" >/dev/null
+mapfile -t PLAT_QARGS < <(python3 "$REPO_ROOT/scripts/platcfg.py" --config "$CONFIG" qemu-args)
 CC_A64="${CC_A64:-clang}"
 LD_LLD="${LD_LLD:-ld.lld}"
 resolve_exec() { local x="$1"; case "$x" in */*) printf '%s\n' "$x";; *) command -v "$x" 2>/dev/null || printf '%s\n' "$x";; esac; }
@@ -28,25 +29,25 @@ select_verilator "$WORK" "$REPO_ROOT"
   "$HERE/sv/qemu_axi_slave.sv" "$HERE/sv/axi_qemu_backend.sv" \
   "$HERE/bridge/dpi_bridge.c" -o "$WORK/axi_soc_tb" > "$WORK/build.log" 2>&1 || {
     tail -100 "$WORK/build.log" >&2; exit 1; }
-"$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
+"$CC_A64" --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
   -fno-stack-protector -mgeneral-regs-only -c "$HERE/guest/start.S" -o "$WORK/start.o"
-"$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
+"$CC_A64" --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
   -fno-stack-protector -mgeneral-regs-only -c "$HERE/guest/axi_bidir.c" -o "$WORK/axi_bidir.o"
 "$LD_LLD" -T "$HERE/guest/link.ld" -o "$WORK/axi_bidir.elf" "$WORK/start.o" "$WORK/axi_bidir.o"
 SHM="$WORK/bridge"; UART="$WORK/uart.log"; META="$WORK/supervisor-meta.json"
+QARGS=(--qemu-cmd "$QEMU_BIN")
+for a in "${PLAT_QARGS[@]}"; do QARGS+=("--qemu-arg=$a"); done
+QARGS+=(--qemu-arg="-accel" --qemu-arg="tcg,thread=multi"
+  --qemu-arg="-display" --qemu-arg="none" --qemu-arg="-monitor" --qemu-arg="none"
+  --qemu-arg="-kernel" --qemu-arg="$WORK/axi_bidir.elf"
+  --qemu-arg="-serial" --qemu-arg="file:$UART"
+  --qemu-arg="-global" --qemu-arg="axi-proxy.shm-path=$SHM"
+  --qemu-arg="-global" --qemu-arg="axi-proxy.reverse=on")
 set +e
 python3 "$REPO_ROOT/scripts/sim_supervisor.py" --name "axi-soc" \
   --sv-cmd "$WORK/axi_soc_tb" --sv-arg="+DPI_SHM=$SHM" --sv-log "$WORK/sv.log" \
   --sv-ready-marker "AXI_SOC_READY" --ready-timeout 10 \
-  --qemu-cmd "$QEMU_BIN" \
-  --qemu-arg="-M" --qemu-arg="virt,uvm-proxy=on,gic-version=3" \
-  --qemu-arg="-cpu" --qemu-arg="cortex-a57" --qemu-arg="-m" --qemu-arg="256" \
-  --qemu-arg="-accel" --qemu-arg="tcg,thread=multi" \
-  --qemu-arg="-display" --qemu-arg="none" --qemu-arg="-monitor" --qemu-arg="none" \
-  --qemu-arg="-kernel" --qemu-arg="$WORK/axi_bidir.elf" \
-  --qemu-arg="-serial" --qemu-arg="file:$UART" \
-  --qemu-arg="-global" --qemu-arg="axi-proxy.shm-path=$SHM" \
-  --qemu-arg="-global" --qemu-arg="axi-proxy.reverse=on" \
+  "${QARGS[@]}" \
   --qemu-log "$WORK/qemu.log" --overall-timeout 30 --exit-grace 3 \
   --sv-exit-action terminate-qemu --qemu-exit-action wait-sv --drain-ms 100 \
   --meta-file "$META" --shm "$SHM" \

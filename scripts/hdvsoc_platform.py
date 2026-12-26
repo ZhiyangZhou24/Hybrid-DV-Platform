@@ -4,6 +4,8 @@
 Single source of truth: platform/address-map.json.  Stdlib only.
 """
 from __future__ import annotations
+import copy
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -12,10 +14,26 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 MAP_PATH = REPO_ROOT / "platform" / "address-map.json"
 VALID_SIZES = (1, 2, 4, 8)
 U64_MAX = (1 << 64) - 1
-# First-round supported QEMU virt RAM placement (see third_party/qemu virt.c
-# VIRT_MEM = GiB and every Sprint 1 launcher using -m 256).
+# QEMU virt RAM base is fixed at 1 GiB (above PCIe MMIO).  RAM size is
+# configurable per platform profile within safe power-of-two bounds; the
+# historical default remains 256 MiB for backward compatibility.
 SUPPORTED_RAM_BASE = 0x40000000
 SUPPORTED_RAM_SIZE = 0x10000000
+MIN_RAM_SIZE = 64 * 1024 * 1024
+MAX_RAM_SIZE = 1024 * 1024 * 1024
+CONFIG_SCHEMA = 2
+SUPPORTED_CONFIG_SCHEMAS = (1, 2)
+DEFAULT_CPU_MODEL = "cortex-a57"
+DEFAULT_CPU_COUNT = 1
+MAX_CPU_COUNT = 8
+MAX_IRQ_LINES = 8
+DEFAULT_IRQ_SIGNAL_BASE = 56
+# ABI v3 bridge reserves signal bits 56..63 for per-device IRQ lines;
+# generic signals 0..55 must not be used for platform IRQ routing.
+IRQ_SIGNAL_BASE_MIN = 56
+IRQ_SIGNAL_BASE_MAX = 63
+MAX_BRIDGE_SIGNALS = 64
+ALLOWED_PROXY_SPI_RANGES = ((48, 111), (176, 255))
 
 
 class MapError(ValueError):
@@ -39,6 +57,64 @@ def load_config(path: Path | None = None):
         return json.loads(p.read_text())
     except (OSError, json.JSONDecodeError) as exc:
         raise MapError(f"cannot read platform config {p}: {exc}") from exc
+
+
+def normalize_config(cfg):
+    """Return a schema-2 normalized copy while accepting legacy schema-1 input."""
+    if not isinstance(cfg, dict):
+        raise MapError("platform config must be a JSON object")
+    schema = cfg.get("schema", 1)
+    if schema not in SUPPORTED_CONFIG_SCHEMAS:
+        raise MapError("unsupported address-map schema")
+    out = copy.deepcopy(cfg)
+    out["schema"] = schema
+    plat = out.setdefault("platform", {})
+    if not isinstance(plat, dict):
+        raise MapError("platform section must be an object")
+    plat.setdefault("profile", "legacy" if schema == 1 else "default")
+    plat.setdefault("description", "")
+    inst = plat.setdefault("instance", {})
+    if not isinstance(inst, dict):
+        raise MapError("platform.instance must be an object")
+    inst.setdefault("bridge_size", 4096)
+    inst.setdefault("socket_path_limit", 100)
+    inst.setdefault("resource_isolation", True)
+    q = out.setdefault("qemu", {})
+    if not isinstance(q, dict):
+        raise MapError("qemu section must be an object")
+    q.setdefault("cpu_model", DEFAULT_CPU_MODEL)
+    q.setdefault("cpu_count", DEFAULT_CPU_COUNT)
+    axi = out.setdefault("axi", {})
+    if not isinstance(axi, dict):
+        raise MapError("axi section must be an object")
+    if "m_addr_bits" not in axi:
+        axi["m_addr_bits"] = parse_num(axi.get("addr_bits", 32), "axi.addr_bits")
+    axi.setdefault("s_addr_bits", 64)
+    axi.setdefault("data_bits", 64)
+    axi.setdefault("id_bits", 4)
+    irq = out.setdefault("interrupts", {})
+    if not isinstance(irq, dict):
+        raise MapError("interrupts section must be an object")
+    if "lines" not in irq:
+        irq["lines"] = [{
+            "name": "irq0",
+            "spi": irq.get("proxy_spi"),
+            "intid": irq.get("vcore_intid"),
+            "signal": DEFAULT_IRQ_SIGNAL_BASE,
+            "trigger": "level",
+            "active_level": "high",
+            "enabled": True,
+        }]
+    else:
+        # Normalize optional per-line fields once so validation, QEMU argument
+        # generation and render_files share the same contract (PLAT-06).
+        if isinstance(irq["lines"], list):
+            for line in irq["lines"]:
+                if isinstance(line, dict):
+                    line.setdefault("trigger", "level")
+                    line.setdefault("active_level", "high")
+                    line.setdefault("enabled", True)
+    return out
 
 
 def _ranges_by_name(cfg):
@@ -65,7 +141,9 @@ def _overlaps(a, b):
 
 def validate_map(cfg):
     """Validate internal consistency, address arithmetic, policies and QEMU facts."""
-    if cfg.get("schema") != 1:
+    cfg = normalize_config(cfg)
+    schema = cfg.get("schema")
+    if schema not in SUPPORTED_CONFIG_SCHEMAS:
         raise MapError("unsupported address-map schema")
     if not cfg.get("name"):
         raise MapError("address-map name is required")
@@ -101,18 +179,34 @@ def validate_map(cfg):
            parse_num(q.get(skey), skey) != ranges[rname]["size"]:
             raise MapError(f"QEMU field {bkey}/{skey} disagrees with range {rname}")
 
-    # First-round RAM placement is fixed: QEMU virt places RAM at 1 GiB
-    # (above PCIe MMIO 0x10000000..0x3efeffff) and all supported launchers
-    # use -m 256.  Reject any config that moves RAM into PCIe MMIO, beyond
-    # the 256 MiB actual RAM range, or changes its size.
-    if ranges["guest_ram"]["base"] != SUPPORTED_RAM_BASE:
+    # QEMU virt RAM base is fixed at 1 GiB (above PCIe MMIO); size is a
+    # power-of-two between 64 MiB and 1 GiB and must match qemu.ram_size.
+    ram = ranges["guest_ram"]
+    if ram["base"] != SUPPORTED_RAM_BASE:
         raise MapError(
-            f"first-round guest_ram base must equal QEMU virt RAM base {SUPPORTED_RAM_BASE:#x} "
-            f"(1 GiB, above PCIe MMIO); got {ranges['guest_ram']['base']:#x}")
-    if ranges["guest_ram"]["size"] != SUPPORTED_RAM_SIZE:
+            f"guest_ram base must equal QEMU virt RAM base {SUPPORTED_RAM_BASE:#x} "
+            f"(1 GiB, above PCIe MMIO); got {ram['base']:#x}")
+    ram_sz = ram["size"]
+    if (ram_sz < MIN_RAM_SIZE or ram_sz > MAX_RAM_SIZE or
+            (ram_sz & (ram_sz - 1)) != 0):
         raise MapError(
-            f"first-round guest_ram size must be {SUPPORTED_RAM_SIZE:#x} "
-            f"(256 MiB, matching launcher -m 256); got {ranges['guest_ram']['size']:#x}")
+            f"guest_ram size must be a power of two in "
+            f"[{MIN_RAM_SIZE:#x}, {MAX_RAM_SIZE:#x}]; got {ram_sz:#x}")
+    # Platform CPU / instance configuration
+    plat = cfg.get("platform", {})
+    cpu_model = q.get("cpu_model")
+    if not isinstance(cpu_model, str) or not cpu_model.strip():
+        raise MapError("qemu.cpu_model must be a non-empty string")
+    cpu_count = q.get("cpu_count")
+    if not isinstance(cpu_count, int) or isinstance(cpu_count, bool) or not (1 <= cpu_count <= MAX_CPU_COUNT):
+        raise MapError(f"qemu.cpu_count must be an integer in 1..{MAX_CPU_COUNT}; got {cpu_count!r}")
+    inst = plat.get("instance", {})
+    bs = inst.get("bridge_size")
+    if not isinstance(bs, int) or isinstance(bs, bool) or bs < 512:
+        raise MapError(f"platform.instance.bridge_size must be an integer >= 512; got {bs!r}")
+    spl = inst.get("socket_path_limit")
+    if not isinstance(spl, int) or isinstance(spl, bool) or spl < 64:
+        raise MapError(f"platform.instance.socket_path_limit must be an integer >= 64; got {spl!r}")
 
     # Overlap policy: operational ranges never overlap; only the known
     # secure-RAM overlap is tolerated because secure=on is rejected.
@@ -147,6 +241,67 @@ def validate_map(cfg):
         raise MapError("GICv2m SPI metadata disagrees with qemu fields")
     if not (v2m_start <= proxy_spi < v2m_start + v2m_count):
         raise MapError("expected GICv2m conditional SPI overlap is not reflected by config")
+    lines = irq.get("lines")
+    if not isinstance(lines, list) or not (1 <= len(lines) <= MAX_IRQ_LINES):
+        raise MapError(f"interrupts.lines must contain 1..{MAX_IRQ_LINES} lines")
+    seen_names, seen_spis, seen_signals = set(), set(), set()
+    base_signal = None
+    base_spi = None
+    for idx, line in enumerate(lines):
+        if not isinstance(line, dict):
+            raise MapError(f"interrupts.lines[{idx}] must be an object")
+        lname = line.get("name")
+        if not isinstance(lname, str) or not lname or lname in seen_names:
+            raise MapError(f"interrupts.lines[{idx}].name missing/duplicate: {lname!r}")
+        seen_names.add(lname)
+        spi = line.get("spi")
+        if not isinstance(spi, int) or isinstance(spi, bool):
+            raise MapError(f"interrupts.lines[{idx}].spi must be an integer")
+        if spi in seen_spis:
+            raise MapError(f"interrupts.lines[{idx}].spi duplicate: {spi}")
+        seen_spis.add(spi)
+        if not any(lo <= spi <= hi for lo, hi in ALLOWED_PROXY_SPI_RANGES):
+            raise MapError(f"interrupts.lines[{idx}].spi {spi} outside allowed proxy SPI ranges {ALLOWED_PROXY_SPI_RANGES}")
+        if base_spi is None:
+            base_spi = spi
+        elif spi != base_spi + idx:
+            raise MapError(
+                f"interrupts.lines[{idx}].spi must be contiguous from line0 SPI {base_spi} "
+                f"(QEMU virt connects irq_base+i); got {spi}")
+        if any(spi > hi for lo, hi in ALLOWED_PROXY_SPI_RANGES) or            not any(lo <= spi <= hi for lo, hi in ALLOWED_PROXY_SPI_RANGES):
+            raise MapError(f"interrupts.lines[{idx}].spi {spi} crosses/outside reserved proxy SPI ranges {ALLOWED_PROXY_SPI_RANGES}")
+        intid = line.get("intid")
+        if intid != 32 + spi:
+            raise MapError(f"interrupts.lines[{idx}].intid must equal SPI+32 ({32 + spi}); got {intid!r}")
+        sig = line.get("signal")
+        if not isinstance(sig, int) or isinstance(sig, bool) or                 not (IRQ_SIGNAL_BASE_MIN <= sig <= IRQ_SIGNAL_BASE_MAX):
+            raise MapError(
+                f"interrupts.lines[{idx}].signal must be an integer in ABI reserved IRQ "
+                f"signal range {IRQ_SIGNAL_BASE_MIN}..{IRQ_SIGNAL_BASE_MAX}; got {sig!r}")
+        if sig in seen_signals:
+            raise MapError(f"interrupts.lines[{idx}].signal duplicate: {sig}")
+        seen_signals.add(sig)
+        if base_signal is None:
+            base_signal = sig
+        elif sig != base_signal + idx:
+            raise MapError(
+                f"interrupts.lines[{idx}].signal must be contiguous from line0 signal {base_signal}; got {sig}")
+        trig = line.get("trigger", "level")
+        if trig not in ("level", "edge"):
+            raise MapError(f"interrupts.lines[{idx}].trigger must be level or edge; got {trig!r}")
+        if line.get("active_level", "high") != "high":
+            raise MapError(f"interrupts.lines[{idx}].active_level must be high")
+        if line.get("enabled", True) is not True:
+            raise MapError(f"interrupts.lines[{idx}].enabled must be true")
+        if idx == 0:
+            if spi != proxy_spi:
+                raise MapError(f"interrupts.lines[0].spi {spi} must match proxy_spi {proxy_spi}")
+            if intid != irq.get("vcore_intid"):
+                raise MapError(f"interrupts.lines[0].intid {intid} must match vcore_intid {irq.get('vcore_intid')}")
+    if base_signal is None or base_signal + len(lines) - 1 > IRQ_SIGNAL_BASE_MAX:
+        raise MapError(
+            f"interrupts.lines signals exceed ABI reserved IRQ signal range "
+            f"{IRQ_SIGNAL_BASE_MIN}..{IRQ_SIGNAL_BASE_MAX}")
 
     axi = cfg.get("axi", {})
     if axi.get("ports") != 1 or axi.get("max_outstanding_per_direction") != 1:
@@ -155,6 +310,17 @@ def validate_map(cfg):
         raise MapError("first round supports aligned single-beat only")
     if tuple(axi.get("sizes_bytes", ())) != VALID_SIZES:
         raise MapError("AXI sizes must be 1/2/4/8")
+    if parse_num(axi.get("data_bits"), "axi.data_bits") != 64:
+        raise MapError("AXI data_bits must be 64")
+    if parse_num(axi.get("m_addr_bits"), "axi.m_addr_bits") not in (32, 64):
+        raise MapError("AXI m_addr_bits must be 32 or 64")
+    if parse_num(axi.get("s_addr_bits"), "axi.s_addr_bits") not in (32, 64):
+        raise MapError("AXI s_addr_bits must be 32 or 64")
+    if "addr_bits" in axi and parse_num(axi.get("addr_bits"), "axi.addr_bits") != parse_num(axi.get("m_addr_bits"), "axi.m_addr_bits"):
+        raise MapError("axi.addr_bits legacy alias must match axi.m_addr_bits")
+    id_bits = axi.get("id_bits")
+    if not isinstance(id_bits, int) or isinstance(id_bits, bool) or not (1 <= id_bits <= 8):
+        raise MapError(f"AXI id_bits must be an integer in 1..8; got {id_bits!r}")
     fwd = axi.get("forward", {})
     if fwd.get("addr_mode") != "proxy_offset" or fwd.get("add_base_to_bfm") is not False:
         raise MapError("forward address mode must default to proxy_offset with add_base_to_bfm=false")
@@ -233,6 +399,7 @@ def validate_map(cfg):
 
 def validate_qemu_sources(cfg, ranges=None):
     """Cross-check config against actual pinned QEMU virt source/patch/debug SV."""
+    cfg = normalize_config(cfg)
     if ranges is None:
         ranges = _ranges_by_name(cfg)
     q = cfg.get("qemu", {})
@@ -269,10 +436,11 @@ def validate_qemu_sources(cfg, ranges=None):
         raise MapError(
             f"guest_ram base {ranges['guest_ram']['base']:#x} does not match "
             f"QEMU virt VIRT_MEM base {1 << 30:#x} (GiB)")
-    if ranges["guest_ram"]["size"] != SUPPORTED_RAM_SIZE:
+    ram_sz = ranges["guest_ram"]["size"]
+    if ram_sz < MIN_RAM_SIZE or ram_sz > MAX_RAM_SIZE or (ram_sz & (ram_sz - 1)) != 0:
         raise MapError(
-            f"guest_ram size {ranges['guest_ram']['size']:#x} != supported "
-            f"{SUPPORTED_RAM_SIZE:#x} (256 MiB)")
+            f"guest_ram size {ram_sz:#x} must be a power of two in "
+            f"[{MIN_RAM_SIZE:#x}, {MAX_RAM_SIZE:#x}]")
     for pcie_name in ("PCIE_MMIO", "PCIE_PIO", "PCIE_ECAM"):
         pb, ps = memmap(pcie_name)
         pe = pb + ps - 1
@@ -313,8 +481,16 @@ def validate_qemu_sources(cfg, ranges=None):
         if not m or int(m.group(1), 16) != parse_num(q.get(key), key):
             raise MapError(f"patches/qemu.patch {macro} mismatch for {key}")
     m = re.search(r"#define\s+VIRT_UVM_PROXY_IRQ\s+(\d+)", ptext)
-    if not m or int(m.group(1)) != q.get("proxy_irq_spi"):
-        raise MapError("patches/qemu.patch VIRT_UVM_PROXY_IRQ mismatch")
+    # VIRT_UVM_PROXY_IRQ is the QEMU default (SPI48); non-default configs pass
+    # uvm-proxy-irq-base via qemu_machine_string and are checked there.
+    if not m or int(m.group(1)) != 48:
+        raise MapError("patches/qemu.patch VIRT_UVM_PROXY_IRQ default mismatch (expected 48)")
+    if q["proxy_irq_spi"] != 48 and \
+       f"uvm-proxy-irq-base={q['proxy_irq_spi']}" not in qemu_machine_string(cfg):
+        raise MapError("QEMU machine args missing uvm-proxy-irq-base for non-default proxy SPI")
+    if q["proxy_irq_spi"] == 48 and len(cfg["interrupts"]["lines"]) == 1 and \
+       "uvm-proxy-irq-base=" in qemu_machine_string(cfg):
+        raise MapError("QEMU machine args unexpectedly override default uvm-proxy-irq-base")
     if "create_uvm_proxy" not in ptext or "memory_region_enable_lockless_io" not in ptext:
         raise MapError("patches/qemu.patch missing axi-proxy wiring")
     if not (ranges["proxy_window"]["base"] <= ranges["secure_ram"]["base"] and
@@ -332,6 +508,7 @@ def validate_qemu_sources(cfg, ranges=None):
 
 def validate_forward_access(cfg, offset, size, add_base_to_bfm=None):
     """Return (ok, action, reason). offset is relative unless add_base_to_bfm."""
+    cfg = normalize_config(cfg)
     if size not in VALID_SIZES or offset < 0 or offset > U64_MAX:
         return False, "DECERR", "invalid size/offset"
     if offset % size != 0:
@@ -354,6 +531,7 @@ def validate_forward_access(cfg, offset, size, add_base_to_bfm=None):
 
 def validate_reverse_access(cfg, addr, size, is_write, allow_mmio=False):
     """Return (ok, resp, reason) for a reverse system-physical access."""
+    cfg = normalize_config(cfg)
     if size not in VALID_SIZES or addr < 0 or addr > U64_MAX:
         return False, "DECERR", "invalid size/address"
     if addr % size != 0:
@@ -394,6 +572,7 @@ def validate_axi_reverse_access(cfg, addr, size, is_write, mmio_enabled=False,
     Returns (ok, resp, reason).  This is the policy mirrored by generated
     C/SV helpers and QEMU axi-proxy reverse_tick.
     """
+    cfg = normalize_config(cfg)
     if size not in VALID_SIZES or addr < 0 or addr > U64_MAX:
         return False, "DECERR", "invalid size/address"
     if is_write not in (0, 1, False, True):
@@ -436,28 +615,30 @@ def validate_axi_reverse_access(cfg, addr, size, is_write, mmio_enabled=False,
 def validate_qemu_config(cfg, *, machine="virt", gic_version=3, secure=False,
                          gicv2m=False, proxy_base=None, proxy_size=None,
                          proxy_irq=None, smmu=False, reverse=True,
-                         reverse_mmio=False, ram_base=None, ram_size=None):
-    """Explicit first-round launcher config guard; returns list of error strings."""
+                         reverse_mmio=False, ram_base=None, ram_size=None,
+                         cpu_model=None, cpu_count=None, irq_signal_base=None):
+    """Explicit launcher config guard; returns list of error strings."""
+    cfg = normalize_config(cfg)
     errors = []
     q = cfg["qemu"]
     ranges = _ranges_by_name(cfg)
     if machine != q["machine"]:
-        errors.append(f"unsupported machine {machine!r}; supported first-round config is virt")
+        errors.append(f"unsupported machine {machine!r}; supported config is virt")
     if gic_version != q["gic_version"]:
         if gic_version == 2:
             errors.append("incompatible gic-version=2: GICv2m MSI SPI 48..111 overlaps proxy SPI 48")
         else:
-            errors.append(f"unsupported gic-version={gic_version}; first round requires GICv3")
+            errors.append(f"unsupported gic-version={gic_version}; requires GICv3")
     if secure or secure == 1:
         errors.append("incompatible secure=on: VIRT_SECURE_MEM 0x0e000000..0x0f000000 overlaps proxy window 0x0e000000..0x0e010000")
     if gicv2m or gicv2m == 1:
         errors.append("incompatible gicv2m=on: MSI SPI 48..111 overlaps proxy IRQ SPI 48")
     if smmu or smmu == 1:
-        errors.append("unsupported SMMU/IOMMU in first round")
+        errors.append("unsupported SMMU/IOMMU in current platform")
     pb = ranges["proxy_window"]["base"] if proxy_base is None else parse_num(proxy_base, "proxy_base")
     ps = ranges["proxy_window"]["size"] if proxy_size is None else parse_num(proxy_size, "proxy_size")
     pi = q["proxy_irq_spi"] if proxy_irq is None else int(proxy_irq, 0) if isinstance(proxy_irq, str) else proxy_irq
-    if pb != q["proxy_base_int"] if "proxy_base_int" in q else pb != parse_num(q["proxy_base"]):
+    if pb != parse_num(q["proxy_base"]):
         errors.append(f"proxy base {pb:#x} does not match supported {parse_num(q['proxy_base']):#x}")
     if ps != parse_num(q["proxy_size"]):
         errors.append(f"proxy size {ps:#x} does not match supported {parse_num(q['proxy_size']):#x}")
@@ -467,19 +648,104 @@ def validate_qemu_config(cfg, *, machine="virt", gic_version=3, secure=False,
     rs = parse_num(q["ram_size"], "ram_size") if ram_size is None else parse_num(ram_size, "ram_size")
     if rb != parse_num(q["ram_base"]) or rb != SUPPORTED_RAM_BASE:
         errors.append(
-            f"RAM base {rb:#x} does not match supported QEMU virt RAM base "
+            f"RAM base {rb:#x} does not match QEMU virt RAM base "
             f"{SUPPORTED_RAM_BASE:#x} (1 GiB, above PCIe MMIO)")
-    if rs != parse_num(q["ram_size"]) or rs != SUPPORTED_RAM_SIZE:
+    cfg_rs = parse_num(q["ram_size"], "ram_size")
+    if rs != cfg_rs or rs < MIN_RAM_SIZE or rs > MAX_RAM_SIZE or (rs & (rs - 1)) != 0:
         errors.append(
-            f"RAM size {rs:#x} does not match supported {SUPPORTED_RAM_SIZE:#x} "
-            f"(256 MiB matching -m 256)")
+            f"RAM size {rs:#x} does not match supported config {cfg_rs:#x} "
+            f"(power-of-two in [{MIN_RAM_SIZE:#x}, {MAX_RAM_SIZE:#x}])")
+    cm = q["cpu_model"] if cpu_model is None else str(cpu_model)
+    if cm != q["cpu_model"]:
+        errors.append(f"CPU model {cm!r} does not match supported {q['cpu_model']!r}")
+    cc = q["cpu_count"] if cpu_count is None else int(cpu_count)
+    if cc != q["cpu_count"] or not (1 <= cc <= MAX_CPU_COUNT):
+        errors.append(f"CPU count {cc} does not match supported {q['cpu_count']} (1..{MAX_CPU_COUNT})")
+    if irq_signal_base is not None:
+        want_sig = cfg["interrupts"]["lines"][0]["signal"]
+        got_sig = parse_num(irq_signal_base, "irq_signal_base")
+        if got_sig != want_sig or not (
+                IRQ_SIGNAL_BASE_MIN <= got_sig <= IRQ_SIGNAL_BASE_MAX):
+            errors.append(
+                f"IRQ signal base {got_sig} does not match config {want_sig} "
+                f"(ABI reserved range {IRQ_SIGNAL_BASE_MIN}..{IRQ_SIGNAL_BASE_MAX})")
     if reverse_mmio:
         errors.append("reverse MMIO must be explicitly opted in by BFM/test policy; default launcher keeps it off")
     return errors
 
 
+def config_sha256(cfg):
+    cfg = normalize_config(cfg)
+    return hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def qemu_machine_string(cfg):
+    cfg = normalize_config(cfg)
+    q = cfg["qemu"]
+    lines = cfg["interrupts"]["lines"]
+    base = f"{q['machine']},uvm-proxy=on,gic-version={q['gic_version']}"
+    if len(lines) != 1 or lines[0]["spi"] != 48:
+        base += f",uvm-proxy-num-irqs={len(lines)},uvm-proxy-irq-base={lines[0]['spi']}"
+    return base
+
+
+def qemu_cpu_args(cfg):
+    cfg = normalize_config(cfg)
+    q = cfg["qemu"]
+    return ["-cpu", q["cpu_model"], "-smp", str(q["cpu_count"]),
+            "-m", str(parse_num(q["ram_size"], "ram_size") // (1024 * 1024))]
+
+
+def qemu_platform_args(cfg):
+    cfg = normalize_config(cfg)
+    lines = cfg["interrupts"]["lines"]
+    args = ["-machine", qemu_machine_string(cfg), *qemu_cpu_args(cfg),
+            "-global", f"axi-proxy.irq-line={lines[0]['signal']}"]
+    edge_mask = 0
+    for idx, ln in enumerate(lines):
+        if ln["trigger"] == "edge":
+            edge_mask |= 1 << idx
+    if edge_mask:
+        args += ["-global", f"axi-proxy.irq-edge-mask={edge_mask}"]
+    return args
+
+
+def sv_platform_params(cfg):
+    cfg = normalize_config(cfg)
+    q = cfg["qemu"]
+    axi = cfg["axi"]
+    lines = cfg["interrupts"]["lines"]
+    return {
+        "profile": cfg["platform"]["profile"],
+        "cpu_count": q["cpu_count"],
+        "cpu_model": q["cpu_model"],
+        "ram_base": parse_num(q["ram_base"], "ram_base"),
+        "ram_size": parse_num(q["ram_size"], "ram_size"),
+        "m_addr_bits": parse_num(axi["m_addr_bits"], "axi.m_addr_bits"),
+        "s_addr_bits": parse_num(axi["s_addr_bits"], "axi.s_addr_bits"),
+        "data_bits": parse_num(axi["data_bits"], "axi.data_bits"),
+        "id_bits": axi["id_bits"],
+        "irq_count": len(lines),
+        "irq_signal_base": lines[0]["signal"],
+        "irq_spis": [ln["spi"] for ln in lines],
+        "irq_intids": [ln["intid"] for ln in lines],
+        "irq_edges": [ln["trigger"] == "edge" for ln in lines],
+    }
+
+
+def sv_platform_plusargs(cfg):
+    p = sv_platform_params(cfg)
+    return [
+        f"+PLATFORM_PROFILE={p['profile']}",
+        f"+EXPECT_CPU_COUNT={p['cpu_count']}",
+        f"+EXPECT_AXI_ID_BITS={p['id_bits']}",
+        f"+EXPECT_IRQ_COUNT={p['irq_count']}",
+        f"+EXPECT_IRQ_SIGNAL_BASE={p['irq_signal_base']}",
+    ]
+
 def render_files(cfg):
-    """Render deterministic generated C/SV/guest/DTSI/readable table content."""
+    """Render deterministic generated C/SV/guest/DTSI/JSON/readable table content."""
+    cfg = normalize_config(cfg)
     ranges = _ranges_by_name(cfg)
     q = cfg["qemu"]
     irq = cfg["interrupts"]
@@ -629,13 +895,31 @@ endfunction
 '''
     guest_header = c_header.replace('HDVSOC_ADDRESS_MAP_H', 'HDVSOC_GUEST_ADDRESS_MAP_H').replace('Generated from platform/address-map.json by scripts/gen-address-map.py. Do not edit.', 'Generated guest copy from platform/address-map.json. Do not edit.')
 
-    dtsi = f'''/* Generated from platform/address-map.json. Do not edit. */
-/* Supported first round: QEMU virt, GICv3, secure=off, gicv2m=off. */
+    irq_lines = irq["lines"]
+    irq_cells = ", ".join(
+        f"<0 0x{ln['spi']:x} {1 if ln['trigger'] == 'edge' else 4}>"
+        for ln in irq_lines)
+    irq_signals = " ".join(str(ln["signal"]) for ln in irq_lines)
+    irq_names = " ".join(ln["name"] for ln in irq_lines)
+    irq_triggers = " ".join(ln["trigger"] for ln in irq_lines)
+    dtsi = f'''/* Generated from platform config ({cfg["name"]}). Do not edit. */
+/* Profile: {cfg["platform"]["profile"]}; QEMU virt, GICv3, secure=off, gicv2m=off. */
 / {{
     hdvsoc_proxy: vcore-proxy@e000000 {{
         compatible = "hdvp,vcore-proxy";
-        reg = <0x0 0x{proxy["base"]:#x} 0x0 0x{proxy["size"]:#x}>;
-        interrupts = <0 0x{irq["proxy_spi"]:x} 4>;
+        reg = <0x0 0x{proxy["base"]:x} 0x0 0x{proxy["size"]:x}>;
+        interrupts = {irq_cells};
+        hdvsoc,platform-profile = "{cfg["platform"]["profile"]}";
+        hdvsoc,cpu-count = <{q["cpu_count"]}>;
+        hdvsoc,cpu-model = "{q["cpu_model"]}";
+        hdvsoc,axi-m-addr-bits = <{axi["m_addr_bits"]}>;
+        hdvsoc,axi-s-addr-bits = <{axi["s_addr_bits"]}>;
+        hdvsoc,axi-data-bits = <{axi["data_bits"]}>;
+        hdvsoc,axi-id-bits = <{axi["id_bits"]}>;
+        hdvsoc,irq-count = <{len(irq_lines)}>;
+        hdvsoc,irq-names = "{irq_names}";
+        hdvsoc,irq-signals = <{irq_signals}>;
+        hdvsoc,irq-triggers = "{irq_triggers}";
         hdvsoc,forward-addr-mode = "proxy-offset";
         hdvsoc,forward-add-base-to-bfm = <0>;
         hdvsoc,reverse-addr-mode = "system-physical";
@@ -678,10 +962,143 @@ endfunction
 - 首版 RAM 固定为 QEMU virt 1 GiB 基址 `{ranges["guest_ram"]["base"]:#x}`、大小 `{ranges["guest_ram"]["size"]:#x}`（256 MiB，与启动参数 `-m 256` 绑定）；错误 RAM 基址/大小、与 QEMU `VIRT_PCIE_MMIO`/`VIRT_PCIE_PIO`/`VIRT_PCIE_ECAM` 重叠、以及超出 RAM 末尾（`{ranges["guest_ram"]["end"]:#x}` 之后）的反向访问均拒绝。
 - Sprint 2 AXI-07/08 MMIO 默认关闭（QEMU 属性 `{axi["reverse"]["mmio_opt_in"]["qemu_property"]}=off`）；显式 opt-in 后仅允许白名单寄存器 `pl011_uartibrd`（`{parse_num(axi["reverse"]["mmio_opt_in"]["registers"][0]["base"]):#x}`，大小 `{parse_num(axi["reverse"]["mmio_opt_in"]["registers"][0]["size"]):#x}`，读/写，全宽度；其他 PL011/UART/GIC/PCIe 地址仍返回 DECERR）。
 '''
+    plat = cfg["platform"]
+    ram_mib = parse_num(q["ram_size"], "ram_size") // (1024 * 1024)
+    irq_count = len(irq_lines)
+    irq_sig_base = irq_lines[0]["signal"]
+    edge_mask = 0
+    for idx, ln in enumerate(irq_lines):
+        if ln["trigger"] == "edge":
+            edge_mask |= 1 << idx
+    platform_c_h = f'''/* Generated from platform config ({cfg["name"]}) by scripts/gen-address-map.py. Do not edit. */
+#ifndef HDVSOC_PLATFORM_CONFIG_H
+#define HDVSOC_PLATFORM_CONFIG_H
+#include <stdint.h>
+#define HDVSOC_PLATFORM_CONFIG_SCHEMA 1u
+#define HDVSOC_PLATFORM_PROFILE "{plat["profile"]}"
+#define HDVSOC_CPU_MODEL "{q["cpu_model"]}"
+#define HDVSOC_CPU_COUNT {q["cpu_count"]}u
+#define HDVSOC_RAM_SIZE_MIB {ram_mib}u
+#define HDVSOC_AXI_M_ADDR_BITS {axi["m_addr_bits"]}u
+#define HDVSOC_AXI_S_ADDR_BITS {axi["s_addr_bits"]}u
+#define HDVSOC_AXI_DATA_BITS {axi["data_bits"]}u
+#define HDVSOC_AXI_ID_BITS {axi["id_bits"]}u
+#define HDVSOC_BRIDGE_SIZE {plat["instance"]["bridge_size"]}u
+#define HDVSOC_SOCKET_PATH_LIMIT {plat["instance"]["socket_path_limit"]}u
+#define HDVSOC_IRQ_COUNT {irq_count}u
+#define HDVSOC_IRQ_SIGNAL_BASE {irq_sig_base}u
+#define HDVSOC_IRQ_EDGE_MASK 0x{edge_mask:x}u
+typedef struct HDVSocIrqLine {{
+    const char *name;
+    uint32_t spi;
+    uint32_t intid;
+    uint32_t signal;
+    uint8_t trigger_edge;
+}} HDVSocIrqLine;
+static const HDVSocIrqLine hdvsoc_irq_lines[HDVSOC_IRQ_COUNT] = {{
+'''
+    for ln in irq_lines:
+        platform_c_h += (f'    {{"{ln["name"]}", {ln["spi"]}u, {ln["intid"]}u, '
+                         f'{ln["signal"]}u, {1 if ln["trigger"] == "edge" else 0}u}},\n')
+    platform_c_h += "};\n#endif /* HDVSOC_PLATFORM_CONFIG_H */\n"
+    platform_sv_h = f'''// Generated from platform config ({cfg["name"]}) by scripts/gen-address-map.py. Do not edit.
+`ifndef HDVSOC_PLATFORM_CONFIG_SVH
+`define HDVSOC_PLATFORM_CONFIG_SVH
+localparam string HDVSOC_PLATFORM_PROFILE = "{plat["profile"]}";
+localparam string HDVSOC_CPU_MODEL = "{q["cpu_model"]}";
+localparam int HDVSOC_CPU_COUNT = {q["cpu_count"]};
+localparam int HDVSOC_RAM_SIZE_MIB = {ram_mib};
+localparam int HDVSOC_AXI_M_ADDR_BITS = {axi["m_addr_bits"]};
+localparam int HDVSOC_AXI_S_ADDR_BITS = {axi["s_addr_bits"]};
+localparam int HDVSOC_AXI_DATA_BITS = {axi["data_bits"]};
+localparam int HDVSOC_AXI_ID_BITS = {axi["id_bits"]};
+localparam int HDVSOC_IRQ_COUNT = {irq_count};
+localparam int HDVSOC_IRQ_SIGNAL_BASE = {irq_sig_base};
+localparam int HDVSOC_IRQ_EDGE_MASK = {edge_mask};
+function automatic int hdvsoc_irq_spi(input int idx);
+  case (idx)
+'''
+    for idx, ln in enumerate(irq_lines):
+        platform_sv_h += f'    {idx}: return {ln["spi"]};\n'
+    platform_sv_h += f'''    default: return -1;
+  endcase
+endfunction
+function automatic int hdvsoc_irq_intid(input int idx);
+  case (idx)
+'''
+    for idx, ln in enumerate(irq_lines):
+        platform_sv_h += f'    {idx}: return {ln["intid"]};\n'
+    platform_sv_h += '''    default: return -1;
+  endcase
+endfunction
+function automatic int hdvsoc_irq_signal(input int idx);
+  if (idx < 0 || idx >= HDVSOC_IRQ_COUNT) return -1;
+  return HDVSOC_IRQ_SIGNAL_BASE + idx;
+endfunction
+function automatic bit hdvsoc_irq_is_edge(input int idx);
+  if (idx < 0 || idx >= HDVSOC_IRQ_COUNT) return 1'b0;
+  return ((HDVSOC_IRQ_EDGE_MASK >> idx) & 1) != 0;
+endfunction
+`endif
+'''
+    derived = {
+        "format": "hdvp-platform-config-v1",
+        "name": cfg["name"],
+        "profile": plat["profile"],
+        "config_schema": CONFIG_SCHEMA,
+        "config_sha256": config_sha256(cfg),
+        "qemu_machine": qemu_machine_string(cfg),
+        "qemu_platform_args": qemu_platform_args(cfg),
+        "qemu_cpu_args": qemu_cpu_args(cfg),
+        "sv_platform_params": sv_platform_params(cfg),
+        "irq_lines": irq_lines,
+        "generated_files": [
+            "shared/hdvsoc_address_map.h",
+            "sim/sv/hdvsoc_address_map.svh",
+            "sim/guest/hdvsoc_address_map.h",
+            "shared/hdvsoc_platform_config.h",
+            "sim/sv/hdvsoc_platform_config.svh",
+            "docs/generated/hdvsoc-address-map.dtsi",
+            "docs/generated/hdvsoc-platform-config.json",
+            "docs/address-map.md",
+        ],
+    }
+    platform_json = json.dumps(derived, indent=2, sort_keys=True) + "\n"
+    old_plat_line = (f"平台：`{cfg['name']}`；ABI v3；支持配置：QEMU virt、GICv3、secure=off、GICv2m=off、"
+                     "单端口、每方向最多一笔、对齐单拍 1/2/4/8 字节。")
+    new_plat_line = (
+        f"平台：`{cfg['name']}`（profile `{plat['profile']}`）；ABI v3；QEMU virt、GICv3、secure=off、GICv2m=off；"
+        f"CPU `{q['cpu_model']}` x{q['cpu_count']}；RAM `{ram_mib}` MiB；AXI M/S 地址位宽 "
+        f"{axi['m_addr_bits']}/{axi['s_addr_bits']}，数据 {axi['data_bits']}，ID {axi['id_bits']}；"
+        f"IRQ {irq_count} 路（SPI {irq_lines[0]['spi']}..{irq_lines[-1]['spi']}）。"
+        "支持配置：单端口、每方向最多一笔、对齐单拍 1/2/4/8 字节。"
+    )
+    md = md.replace(old_plat_line, new_plat_line)
+    if new_plat_line not in md:
+        md = md.replace("# HDVP 平台地址表（生成文档）",
+                        "# HDVP 平台地址表（生成文档）\n\n" + new_plat_line, 1)
+    md += f"""
+## 统一配置派生信息（{plat['profile']}）
+
+- CPU：`{q['cpu_model']}` × {q['cpu_count']}。
+- RAM：`{parse_num(q['ram_base']):#x}` / `{parse_num(q['ram_size']):#x}`（{ram_mib} MiB）。
+- AXI：M 地址 {axi['m_addr_bits']} 位，S 地址 {axi['s_addr_bits']} 位，数据 {axi['data_bits']} 位，ID {axi['id_bits']} 位。
+- 实例默认资源：bridge_size={plat['instance']['bridge_size']}，socket_path_limit={plat['instance']['socket_path_limit']}。
+- 中断线路：
+
+| 名称 | SPI | INTID | bridge signal | 触发 |
+|---|---:|---:|---:|---|
+""" + "".join(f"| `{ln['name']}` | {ln['spi']} | {ln['intid']} | {ln['signal']} | {ln['trigger']} |\n" for ln in irq_lines) + f"""
+- 派生 QEMU 参数：`{' '.join(qemu_platform_args(cfg))}`。
+- 机器可读配置：`docs/generated/hdvsoc-platform-config.json`；C/SV 配置头：`shared/hdvsoc_platform_config.h`、`sim/sv/hdvsoc_platform_config.svh`。
+"""
     return {
         "shared/hdvsoc_address_map.h": c_header,
         "sim/sv/hdvsoc_address_map.svh": sv_header,
         "sim/guest/hdvsoc_address_map.h": guest_header,
+        "shared/hdvsoc_platform_config.h": platform_c_h,
+        "sim/sv/hdvsoc_platform_config.svh": platform_sv_h,
         "docs/generated/hdvsoc-address-map.dtsi": dtsi,
+        "docs/generated/hdvsoc-platform-config.json": platform_json,
         "docs/address-map.md": md,
     }

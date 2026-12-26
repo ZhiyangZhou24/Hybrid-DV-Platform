@@ -2,7 +2,7 @@
 
 由 `platform/address-map.json` 经 `scripts/gen-address-map.py` 生成，不要手工编辑。
 
-平台：`hdvp-qemu-virt-gicv3-ns`；ABI v3；支持配置：QEMU virt、GICv3、secure=off、GICv2m=off、单端口、每方向最多一笔、对齐单拍 1/2/4/8 字节。
+平台：`hdvp-qemu-virt-gicv3-ns`（profile `default`）；ABI v3；QEMU virt、GICv3、secure=off、GICv2m=off；CPU `cortex-a57` x1；RAM `256` MiB；AXI M/S 地址位宽 32/64，数据 64，ID 4；IRQ 1 路（SPI 48..48）。支持配置：单端口、每方向最多一笔、对齐单拍 1/2/4/8 字节。
 正向地址默认向 SV 发送**代理窗口偏移**（`add_base_to_bfm=false`）；反向地址是 **QEMU 系统物理地址**。debug/finish 页在 SV 桥中先于 DUT 截获，不转发给外设。
 
 ## 地址区间
@@ -31,3 +31,18 @@
 - 首版配置白名单固定为 `guest_ram`（`reverse_default=true`）与可选 `pl011`（`reverse_default=false`/`reverse_opt_in=true`）；生成器拒绝其他白名单、额外 RAM/MMIO 区间或矛盾的 `reverse_default` 标志，确保 Python/C/SV 策略一致。
 - 首版 RAM 固定为 QEMU virt 1 GiB 基址 `0x40000000`、大小 `0x10000000`（256 MiB，与启动参数 `-m 256` 绑定）；错误 RAM 基址/大小、与 QEMU `VIRT_PCIE_MMIO`/`VIRT_PCIE_PIO`/`VIRT_PCIE_ECAM` 重叠、以及超出 RAM 末尾（`0x4fffffff` 之后）的反向访问均拒绝。
 - Sprint 2 AXI-07/08 MMIO 默认关闭（QEMU 属性 `axi-proxy.reverse-mmio=off`）；显式 opt-in 后仅允许白名单寄存器 `pl011_uartibrd`（`0x9000024`，大小 `0x4`，读/写，全宽度；其他 PL011/UART/GIC/PCIe 地址仍返回 DECERR）。
+
+## 统一配置派生信息（default）
+
+- CPU：`cortex-a57` × 1。
+- RAM：`0x40000000` / `0x10000000`（256 MiB）。
+- AXI：M 地址 32 位，S 地址 64 位，数据 64 位，ID 4 位。
+- 实例默认资源：bridge_size=4096，socket_path_limit=100。
+- 中断线路：
+
+| 名称 | SPI | INTID | bridge signal | 触发 |
+|---|---:|---:|---:|---|
+| `irq0` | 48 | 80 | 56 | level |
+
+- 派生 QEMU 参数：`-machine virt,uvm-proxy=on,gic-version=3 -cpu cortex-a57 -smp 1 -m 256 -global axi-proxy.irq-line=56`。
+- 机器可读配置：`docs/generated/hdvsoc-platform-config.json`；C/SV 配置头：`shared/hdvsoc_platform_config.h`、`sim/sv/hdvsoc_platform_config.svh`。

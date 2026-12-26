@@ -69,6 +69,21 @@ int main(void)
     CHECK(dpi_bridge_ram_read64(0x100) == 0x1122334455667788ULL, "ram load verify");
     CHECK(dpi_bridge_ram_dump_file(dump, 4000, 200) < 0, "ram dump oor");
     unlink(dump);
+    /* INC-05: actual mapped length + declared base/size/session binding. */
+    dpi_bridge_set_ram(0x40000000ULL, 8192);
+    CHECK(dpi_bridge_ram_valid(0, 4096) == 0, "declared grow invalidates mapping");
+    CHECK(dpi_bridge_ram_valid(4096, 1) == 0, "grow beyond actual map rejected");
+    CHECK(dpi_bridge_ram_map(ram) < 0, "remap with oversized declaration fails");
+    CHECK(dpi_bridge_ram_valid(0, 4096) == 0, "failed remap leaves no mapping");
+    dpi_bridge_set_ram(0x40000000ULL, 4096);
+    CHECK(dpi_bridge_ram_map(ram) == 0, "restore 4KiB mapping");
+    CHECK(dpi_bridge_ram_valid(0, 4096) == 1, "restored mapping valid");
+    dpi_bridge_set_ram(0x40001000ULL, 4096);
+    CHECK(dpi_bridge_ram_valid(0, 1) == 0, "base change invalidates old map");
+    dpi_bridge_set_ram(0x40000000ULL, 4096);
+    CHECK(dpi_bridge_ram_map(ram) == 0, "remap original base after change");
+    CHECK(dpi_bridge_ram_valid(0, 4096) == 1, "original base mapping valid");
+    CHECK(dpi_bridge_ram_read_byte(0x100) >= 0, "byte access after restore");
 
     /* ring-full via separate mapping of the same shm */
     fd = open(shm, O_RDWR);

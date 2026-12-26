@@ -10,8 +10,9 @@ source "$REPO_ROOT/sim/verilator_env.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hdvp-axi-example-XXXXXX")"
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
-python3 "$REPO_ROOT/scripts/qemu-platform-guard.py" \
-  --ram-base 0x40000000 --ram-size 0x10000000 >/dev/null
+CONFIG="${AXI_PLATFORM_CONFIG:-$REPO_ROOT/platform/address-map.json}"
+python3 "$REPO_ROOT/scripts/qemu-platform-guard.py" --config "$CONFIG" >/dev/null
+mapfile -t PLAT_QARGS < <(python3 "$REPO_ROOT/scripts/platcfg.py" --config "$CONFIG" qemu-args)
 CC_A64="${CC_A64:-clang}"; LD_LLD="${LD_LLD:-ld.lld}"
 resolve_exec() { local x="$1"; case "$x" in */*) printf '%s\n' "$x";; *) command -v "$x" 2>/dev/null || printf '%s\n' "$x";; esac; }
 QEMU_BIN="$(realpath "${QEMU_BIN}")"
@@ -31,12 +32,13 @@ select_verilator "$WORK" "$REPO_ROOT"
     tail -120 "$WORK/build.log" >&2; exit 1; }
 build_guest() { # src out
   local src="$1" out="$2"
-  "$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
+  "$CC_A64" --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
     -fno-stack-protector -mgeneral-regs-only -c "$REPO_ROOT/sim/guest/start.S" -o "$WORK/start.o"
-  "$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
+  "$CC_A64" --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
     -fno-stack-protector -mgeneral-regs-only -c "$REPO_ROOT/sim/guest/vectors.S" -o "$WORK/vectors.o"
-  "$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
+  "$CC_A64" --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
     -fno-stack-protector -mgeneral-regs-only -I"$REPO_ROOT/sim/guest" \
+    -I"$REPO_ROOT/shared" \
     -c "$src" -o "$WORK/guest.o"
   "$LD_LLD" -T "$REPO_ROOT/sim/guest/link.ld" -o "$out" \
     "$WORK/start.o" "$WORK/vectors.o" "$WORK/guest.o"
@@ -58,20 +60,21 @@ run_mode() { # mode elf guest_pass tb_pass
   local mode="$1" elf="$2" gpass="$3" tpass="$4"
   local shm="$WORK/bridge-$mode" uart="$WORK/uart-$mode.log"
   local meta="$WORK/supervisor-meta-$mode.json"
+  local qargs=(--qemu-cmd "$QEMU_BIN")
+  local a
+  for a in "${PLAT_QARGS[@]}"; do qargs+=("--qemu-arg=$a"); done
+  qargs+=(--qemu-arg=-accel --qemu-arg=tcg,thread=multi
+    --qemu-arg=-display --qemu-arg=none --qemu-arg=-monitor --qemu-arg=none
+    --qemu-arg=-kernel --qemu-arg="$elf"
+    --qemu-arg=-serial --qemu-arg="file:$uart"
+    --qemu-arg=-global --qemu-arg="axi-proxy.shm-path=$shm"
+    --qemu-arg=-global --qemu-arg=axi-proxy.reverse=on)
   set +e
   python3 "$REPO_ROOT/scripts/sim_supervisor.py" --name "axi-example-$mode" \
     --sv-cmd "$WORK/example_tb" --sv-arg="+DPI_SHM=$shm" --sv-arg="+MODE=$mode" \
     --sv-log "$WORK/tb-$mode.log" \
     --sv-ready-marker "AXI_EXAMPLE_READY mode=$mode" --ready-timeout 10 \
-    --qemu-cmd "$QEMU_BIN" \
-    --qemu-arg=-M --qemu-arg=virt,uvm-proxy=on,gic-version=3 \
-    --qemu-arg=-cpu --qemu-arg=cortex-a57 --qemu-arg=-m --qemu-arg=256 \
-    --qemu-arg=-accel --qemu-arg=tcg,thread=multi \
-    --qemu-arg=-display --qemu-arg=none --qemu-arg=-monitor --qemu-arg=none \
-    --qemu-arg=-kernel --qemu-arg="$elf" \
-    --qemu-arg=-serial --qemu-arg="file:$uart" \
-    --qemu-arg=-global --qemu-arg="axi-proxy.shm-path=$shm" \
-    --qemu-arg=-global --qemu-arg=axi-proxy.reverse=on \
+    "${qargs[@]}" \
     --qemu-log "$WORK/qemu-$mode.log" --overall-timeout 30 --exit-grace 3 \
     --sv-exit-action terminate-qemu --qemu-exit-action wait-sv --drain-ms 100 \
     --meta-file "$meta" --shm "$shm" \

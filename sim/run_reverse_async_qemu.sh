@@ -51,9 +51,9 @@ select_verilator "$WORK" "$REPO_ROOT"
   "$HERE/sv/reverse_async_tb.sv" "$HERE/bridge/dpi_bridge.c" -o "$WORK/reverse_async_tb" \
   > "$WORK/verilator_build.log" 2>&1 || { tail -40 "$WORK/verilator_build.log" >&2; exit 1; }
 python3 "$HERE/check_dpi_protos.py" "$WORK/obj/Vreverse_async_tb__Dpi.h" > "$WORK/dpi_proto.log"
-"$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
+"$CC_A64" --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
   -fno-stack-protector -mgeneral-regs-only -c "$HERE/guest/start.S" -o "$WORK/start.o"
-"$CC_A64" --target=aarch64-none-elf -ffreestanding -nostdlib -O2 \
+"$CC_A64" --target=aarch64-none-elf -mstrict-align -ffreestanding -nostdlib -O2 \
   -fno-stack-protector -mgeneral-regs-only -c "$GUEST_SRC" -o "$WORK/reverse_async.o"
 "$LD_LLD" -T "$HERE/guest/link.ld" -o "$WORK/reverse_async.elf" "$WORK/start.o" "$WORK/reverse_async.o"
 SHM="$WORK/bridge"

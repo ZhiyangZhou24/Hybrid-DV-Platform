@@ -14,6 +14,9 @@ if [ -z "${QEMU_BIN:-}" ] || [ ! -x "$(realpath "$QEMU_BIN")" ]; then
   echo "ERROR: QEMU_BIN not executable: ${QEMU_BIN:-unset}" >&2; exit 1
 fi
 QEMU_BIN="$(realpath "$QEMU_BIN")"
+CONFIG="${AXI_PLATFORM_CONFIG:-$REPO_ROOT/platform/address-map.json}"
+python3 "$REPO_ROOT/scripts/qemu-platform-guard.py" --config "$CONFIG" >/dev/null
+mapfile -t PLAT_QARGS < <(python3 "$REPO_ROOT/scripts/platcfg.py" --config "$CONFIG" qemu-args)
 build_tb() { # tag mmio_en
   local tag="$1" en="$2"
   "$VERILATOR" --binary --timing --assert -Wno-fatal --timescale 1ns/1ps \
@@ -32,10 +35,10 @@ run_case() { # tag tb_tag mmio_en allowed qemu_mmio
   local tag="$1" tb_tag="$2" en="$3" allowed="$4" qmmio="$5"
   local d="$WORK/run-$tag"; mkdir -p "$d/sync" "$d/logs"
   local shm="$d/shm"
-  local qargs=(--qemu-cmd "$QEMU_BIN"
-    --qemu-arg=-M --qemu-arg=virt,uvm-proxy=on,gic-version=3
-    --qemu-arg=-cpu --qemu-arg=cortex-a57 --qemu-arg=-m --qemu-arg=256
-    --qemu-arg=-S --qemu-arg=-display --qemu-arg=none
+  local qargs=(--qemu-cmd "$QEMU_BIN")
+  local a
+  for a in "${PLAT_QARGS[@]}"; do qargs+=("--qemu-arg=$a"); done
+  qargs+=(--qemu-arg=-S --qemu-arg=-display --qemu-arg=none
     --qemu-arg=-monitor --qemu-arg=none --qemu-arg=-nodefaults
     --qemu-arg=-global --qemu-arg="axi-proxy.shm-path=$shm"
     --qemu-arg=-global --qemu-arg=axi-proxy.reverse=on)

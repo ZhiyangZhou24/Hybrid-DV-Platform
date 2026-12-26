@@ -195,3 +195,14 @@ UVM 布局为 `$VCS_HOME/etc/uvm/uvm_pkg.sv`（扁平目录；脚本同时兼容
   `make platform-check` PASS（10 tests，Verilator 可用时无跳过）。
 - `make axi-instance-isolation-test`：`AXI18_INSTANCE_TEST: PASS checks=73 errors=0`。
 - `make axi18-real-multi-test`：`AXI18_REAL_MULTI_TEST: PASS checks=17 errors=0`。
+
+## R. P0 平台核心（统一配置源、通用 qemu_soc、多 DUT、AXI-19 多路 IRQ）
+
+日期：2026-12-25；工具：Verilator 5.038、真实 QEMU v10.2.4（updated multi-IRQ patch）、Python 3.10、clang/ld.lld。
+
+| ID | 覆盖 | 入口 | 结果 |
+|---|---|---|---|
+| P0-CFG-01 | 统一配置 schema 2：CPU/RAM/AXI/IRQ/实例默认资源；8 个 C/SV/DTS/JSON/文档生成物；`platcfg` QEMU/SV 参数与 guard；默认配置兼容；第二 profile（2 vCPU/128MiB/ID8/4 IRQ level+edge）生成、编译、守卫与冲突/越界拒绝 | `python3 sim/tests/test_platform_address.py`、`python3 scripts/gen-address-map.py --check`、`make platform-check` | PASS |
+| P0-DUT-01 | 通用 `qemu_soc_if`（IRQ_LINES、modports）与标准多 DUT 入口：同一 qemu_soc/launch 配置流程仅切换 DUT 接线（SoC 测试 DUT / 原生 DMA），默认配置与第二 profile 各 2 组；核对地址/正向+反向握手计数、结果、IRQ、复位清 VALID/READY/irq_level、guest 业务 PASS | `make axi-platform-multi-dut-test`（`sim/run_platform_multi_dut_verilator.sh soc|dma [config]`） | PASS |
+| AXI19-01 | `qemu_soc` 多路 IRQ 单元（4 路）：独立/并发触发、逐路清除隔离、重复上升事件计数、异步复位清本实例线路且不触碰其他 generic 信号、复位后重触发 | `make axi19-multi-irq-test`（`sim/run_axi19_multi_irq_verilator.sh`） | PASS |
+| AXI19-02 | 真实 QEMU GICv3 + SV/Verilator 4 路 IRQ（SPI48..51，level/edge 混合，alt profile）：独立 line0/2、并发 0+2、重复触发、GIC 屏蔽/解除、edge line1 重复、edge 1+3 并发、屏蔽 line2 时 line3 仍工作、GIC pending clear+disable/re-enable+re-arm；QEMU `uvm-proxy-num-irqs/irq-base/irq-edge-mask` 配置派生；两个并发真实 4-line IRQ 实例隔离（独立 shm/配置/结果计数） | `make axi19-multi-irq-test`（`sim/run_axi19_real_irq_verilator.sh` + `sim/tests/test_axi19_parallel_isolation.sh`） | PASS |

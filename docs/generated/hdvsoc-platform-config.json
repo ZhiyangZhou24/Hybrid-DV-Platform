@@ -1,0 +1,71 @@
+{
+  "config_schema": 2,
+  "config_sha256": "2872b1486ae34f57f32c187895616cedde9d2749c93ce842f8b508c4f2f88f23",
+  "format": "hdvp-platform-config-v1",
+  "generated_files": [
+    "shared/hdvsoc_address_map.h",
+    "sim/sv/hdvsoc_address_map.svh",
+    "sim/guest/hdvsoc_address_map.h",
+    "shared/hdvsoc_platform_config.h",
+    "sim/sv/hdvsoc_platform_config.svh",
+    "docs/generated/hdvsoc-address-map.dtsi",
+    "docs/generated/hdvsoc-platform-config.json",
+    "docs/address-map.md"
+  ],
+  "irq_lines": [
+    {
+      "active_level": "high",
+      "enabled": true,
+      "intid": 80,
+      "name": "irq0",
+      "signal": 56,
+      "spi": 48,
+      "trigger": "level"
+    }
+  ],
+  "name": "hdvp-qemu-virt-gicv3-ns",
+  "profile": "default",
+  "qemu_cpu_args": [
+    "-cpu",
+    "cortex-a57",
+    "-smp",
+    "1",
+    "-m",
+    "256"
+  ],
+  "qemu_machine": "virt,uvm-proxy=on,gic-version=3",
+  "qemu_platform_args": [
+    "-machine",
+    "virt,uvm-proxy=on,gic-version=3",
+    "-cpu",
+    "cortex-a57",
+    "-smp",
+    "1",
+    "-m",
+    "256",
+    "-global",
+    "axi-proxy.irq-line=56"
+  ],
+  "sv_platform_params": {
+    "cpu_count": 1,
+    "cpu_model": "cortex-a57",
+    "data_bits": 64,
+    "id_bits": 4,
+    "irq_count": 1,
+    "irq_edges": [
+      false
+    ],
+    "irq_intids": [
+      80
+    ],
+    "irq_signal_base": 56,
+    "irq_spis": [
+      48
+    ],
+    "m_addr_bits": 32,
+    "profile": "default",
+    "ram_base": 1073741824,
+    "ram_size": 268435456,
+    "s_addr_bits": 64
+  }
+}
