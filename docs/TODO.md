@@ -1,10 +1,39 @@
-# TODO / 平台核心接口优先（2026-12-24）
+# TODO / 平台核心接口优先（2026-12-26）
 
-## 当前工作状态 · CORE R6+R7 合并复审后
+## 当前进度 · P0 + AXI-12～17 已通过 R6 复审
 
-截至 2026-12-24，`feature/bidirectional-axi` 的 HEAD 为 Sprint 2 封存标签 `hdvp-axi-sprint2`（`a367d8f`）。Sprint 3 和 CORE 改动仍在工作树，尚未提交或正式封存。**真实双实例在途隔离通过，下一步先统一平台配置，再扩展通用接口和多路 IRQ。** 当前排期以本节为准。
+`feature/bidirectional-axi` 已推送到 GitHub，开发基线为 [7057050](https://github.com/ZhiyangZhou24/Hybrid-DV-Platform/commit/7057050224bba194691af98936d1b36b3c58b0a5)。未合入 main，未新增标签。**下一步先测 ABI v3 基线，再用真实 QEMU、DPI 和 SV 验证 ABI v4 双向单拍闭环。** 以下排期优先于历史记录。
 
-### 已验证范围与待验项
+- [x] Sprint 3 已封存为 `hdvp-axi-sprint3`（51014a5）。CORE-04 历史真实 VCS/UVM 验收见 fc200f9。
+- [x] 统一配置源、第二套配置、通用 qemu_soc 接口、多 DUT 接入和 AXI-19 多路 IRQ 已完成。复跑用 `make platform-check axi-platform-multi-dut-test axi19-multi-irq-test`。
+- [x] **INT-01** 代码已提交并推送，未新增标签。AXI-12～17 首版组件通过复审，详见 [实现与验证范围](axi12-17-development.md)。默认仍为 ABI v3 全事务路径，ABI v4、Burst 和 Direct RAM 需显式启用。MMIO 始终走事务路径。
+- [x] R6 复审记录在工作区 `../reviews/HDVP-AXI-R6.md`。证据目录 `../evidence/regression/hdvp-axi-r5-20261226-RHQM1x/`，Manifest 23 项，矩阵 6 PASS、1 BLOCKED。ABI v4 独立测试 3758 项通过。
+- [ ] **当前版本真实 VCS/UVM 验收**。本轮环境缺工具或许可证，仍为 BLOCKED。用 `VCS_REQUIRE=1 make axi-vcs-test` 复跑，单列本轮新增组件覆盖范围。
+
+### P0 · Sprint 4 真实双向数据通路
+
+- [ ] **INT-02 / AXI-20 基线**。固定配置、工作量和种子，记录 v3 的 MMIO 延迟分位数、DMA 吞吐、SV 周期及宿主时间。
+- [ ] **INT-03～06 传输接入**。贯通 QEMU axi-proxy、DPI Bridge 和 qemu_soc，默认 v3，显式选择 v4。版本、能力或端序不兼容时拒绝启动。
+- [ ] **INT-07、INT-09～11 端到端验证**。先跑单拍 CSR、RAM、授权 MMIO 与 IRQ，再让正反向四队列并行。验证嵌套访问无死锁，复位、排空、重启后无旧响应串入。用同一工作量对比 v3/v4 的数据、响应和提交次数。
+- [ ] **INT-08 响应关联**。由事务层保存原请求长度并拒绝短响应、超长响应及错误归属。当前 v4 响应无 len。按[可信协作契约](abi-v4.md)管理租约，消费者读完后归还一次，令牌不认证调用者。
+
+### P0 · Sprint 5 扩展真实 AXI 通路
+
+- [ ] 将 RAM INCR Burst、异步响应分发和多在途管理接入真实桥接。验证同 ID 保序、跨 ID 乱序、背压、队列耗尽和中途错误。
+- [ ] 将多端口路由接入多 DUT，覆盖同 ID 跨端口归属、公平仲裁、慢目标隔离及并发 IRQ/复位。
+
+### P1 · Sprint 6 性能与可靠性
+
+- [ ] 在真实 QEMU AddressSpace 与授权 Direct RAM 间做同种子差分。核对数据、错误、IRQ、完成次序及 CPU/DMA 所有权交接。
+- [ ] 按 AXI-20 基线对比 v3/v4、两种 RAM 后端和不同突发长度，结合队列水位及等待时间定位瓶颈。
+- [ ] **AXI-18 / CORE-R8-01**。CORE-R6R7-01 原始 .bak 重建场景已通过。孤立 .bak.pin 缺乏归属证明时应保留并报告冲突。复测在线和离线清理，入口为 `PYTHONPATH=scripts python3 -B ../reviews/core-r8-pin.py`。
+- [ ] 完善 UVM 组件封装、用户 DUT 接入模板、跨 QEMU/SV 事务追踪和持续回归。
+
+### P2 · 示例驱动专项
+
+- [ ] **S3-R4-01** 记录为 Linux 示例驱动已知问题。完成 IRQ 若在 quiesce 返回后、fault 置位前到达，后续请求可能持续返回 EBUSY。后续修复时覆盖超时和信号两条路径。驱动专项、KASAN、Lockdep 和极端生命周期压力按需执行，单独跟踪，不阻塞平台核心验收。
+
+### 历史验收记录 · Sprint 3 与 CORE
 
 | 任务 | 当前结论 | 复跑入口 |
 |---|---|---|
@@ -16,25 +45,9 @@
 | AXI-18 / CORE-R5-01 | 真实双实例 17/17。双方 AW/W 已握手且 B 未返回，终止 A 并确认回收后才放行 B。B 新增反向 AR/R、正向 B/AR/R 和 IRQ 起落，结果为 `0xCCCCCCCC`，A 重启通过 | `make axi18-real-multi-test` |
 | AXI-18 / CORE-R5-02 | 隔离测试 60/60。常规文件会话 xattr 和 socket 硬链接保护通过，原始同 inode 重建探针在线、离线均返回 CONFLICT。备份文件另见 P1 | `make axi-instance-isolation-test` |
 
-核心入口 `make axi-core-check` 可独立于 Linux 内核资产运行。综合回归用 `make axi-sprint3-check`。PI 合并矩阵 **16 PASS + 1 BLOCKED**，VCS/UVM 单列。独立复审复跑了真实双实例、实例隔离和同 inode 探针。
+核心入口 `make axi-core-check` 可独立于 Linux 内核资产运行。综合回归用 `make axi-sprint3-check`。CORE R6+R7 历史矩阵 **16 PASS + 1 BLOCKED**，VCS/UVM 单列。独立复审复跑了真实双实例、实例隔离和同 inode 探针。
 
-工作区相对仓库根的复审记录为 `../reviews/HDVP-AXI-CORE-R6R7.md`，证据目录为 `../evidence/regression/hdvp-axi-core-r6r7-20261224-nnXoBg/`。合并 Manifest 共 405 项，SHA-256 为 `b3e37ddf8ba0816b142c1456f73ee302ca2524fd18d404bd90fc7f3af0eb10dd`。该快照对应本次 TODO 更新前的工作树。
-
-### P0 · 下一阶段平台核心开发
-
-- [ ] **统一配置源**。先盘点 `platform/address-map.json`、生成脚本与各启动入口的硬编码。统一 CPU 数量、RAM、MMIO 窗口、AXI 参数、IRQ 和实例资源，派生 QEMU、C、SV、DTS 配置。验证默认配置兼容、第二套配置端到端一致，以及冲突和越界配置在启动前被拒绝。
-- [ ] **通用接口与多 DUT 接入**。保留扁平端口，完善 M_AXI、S_AXI、IRQ、Clock、Reset 的 interface 模板和接入指南。用同一启动入口仅切换配置及 SV 接线，分别运行 SoC 测试 DUT 和原生 DMA，核对地址、响应、IRQ 与复位。
-- [ ] **AXI-19 多路 IRQ**。从单 IRQ 兼容配置扩展到可配置 SPI 映射，验证独立及并发触发、屏蔽、重复触发、逐路清除和复位，确认其他线路及实例不受影响。
-- [x] **CORE-04 真实验收**。2026-12-24 在 VCS O-2018.09-SP2_Full64 + UVM 完成 VCS-01..09，证据见 `../evidence/regression/hdvp-core04-vcs-20261224-200925-4020/`；逐项结果与复跑说明见 `sim/vcs/VCS-AXI-CORE-PENDING.md`。
-
-### P1 · 资源可靠性与性能
-
-- [ ] **CORE-R6R7-01 备份清理误删**。已删除的 `.bak` 路径若被同 inode 新文件复用，在线和离线清理仍可能误删。仅回收可证明属于当前会话的残留备份，归属不明时保留并报告冲突。用 `PYTHONPATH=scripts python3 -B ../reviews/core-r6r7-backup.py` 验证，补充真实残留未变及被替换两类对照。
-- [ ] **AXI-20 性能基准**。以固定工作量记录 MMIO 延迟分位数、DMA 吞吐量、SV 周期及宿主机运行时间。根据实测瓶颈安排 AXI-12 至 AXI-17。
-
-### P2 · 示例驱动专项
-
-- [ ] **S3-R4-01** 记录为 Linux 示例驱动已知问题。完成 IRQ 若在 quiesce 返回后、fault 置位前到达，后续请求可能持续返回 EBUSY。后续修复时覆盖超时和信号两条路径。驱动专项、KASAN、Lockdep 和极端生命周期压力按需执行，单独跟踪，不阻塞平台核心验收。
+工作区相对仓库根的复审记录为 `../reviews/HDVP-AXI-CORE-R6R7.md`，证据目录为 `../evidence/regression/hdvp-axi-core-r6r7-20261224-nnXoBg/`。合并 Manifest 共 405 项，SHA-256 为 `b3e37ddf8ba0816b142c1456f73ee302ca2524fd18d404bd90fc7f3af0eb10dd`。
 
 ## 当前目标（不变量）
 
@@ -79,21 +92,23 @@ QEMU GIC ← IRQ 桥 ← DUT 完成或错误中断
 - [x] **AXI-07 事务后端**（Sprint 2 已验收，tag `hdvp-axi-sprint2`；MOCK/QEMU 后端通过；DIRECT_RAM 保留到 AXI-15）。复用 reverse_tick 和 address_space_rw。先验证小端 RAM，再验证允许的 PL011 寄存器。非零写掩码首版仅允许完整覆盖目标宽度，零掩码不产生写副作用。禁止对 MMIO 做隐式拆分、读改写、合并或超时重试。校验访问次数和实际宽度。
 - [x] **AXI-08 权限与错误**（Sprint 2 已验收，tag `hdvp-axi-sprint2`；策略与 QEMU 侧独立校验通过；完整权限/多端口扩展仍开放）。QEMU 端按窗口校验整个访问范围、方向和宽度，反向 MMIO 默认关闭，显式放行。未映射或禁止访问返回 DECERR，设备失败或不支持的传输返回 SLVERR，保留旧接口错误码兼容表。传输超时或序号失配使会话失效，隔离迟到响应。
 - [x] **AXI-09 并发与复位**（Sprint 3 R3 完善：peer_exit 同步 gate + 4 个负对照通过；`make axi-concurrency-check` 覆盖 nested/CPU WFI 立即+延迟/2-vCPU/paused QEMU/full+wrap/17 reset/timeout+abort/wrong-seq/peer exit；见 `docs/axi-concurrency.md`）。保留正向等待释放 BQL、主循环独立服务反向请求的机制。定向测试 CPU 写 START 后暂缓 B，DUT 先反向读取描述符，再完成 B。覆盖 CPU 暂停、多核竞争、队列满、慢响应、在途复位和对端退出。分别记录宿主超时和 SV 周期，检查无死锁、无重复提交、无跨会话响应。
-- [~] **AXI-10 统一组件**（Sprint 3 R3：`qemu_soc.sv`、`make axi-soc-test`、`examples/qemu_soc/`、`docs/qemu-soc.md`；单 IRQ 版已通过复审，配置化接入待扩展）。新增 qemu_soc.sv，暴露 M_AXI、S_AXI、IRQ、时钟和复位。分离事务与 UVM 配置，提供独立 SV 和 UVM 接线示例。首版沿用单 IRQ，明确定义复位期间停止接收和在途事务处置规则。
+- [x] **AXI-10 统一组件**（Sprint 3 R3：`qemu_soc.sv`、`make axi-soc-test`、`examples/qemu_soc/`、`docs/qemu-soc.md`；单 IRQ 版已通过复审，7057050 已扩展配置化多 IRQ）。新增 qemu_soc.sv，暴露 M_AXI、S_AXI、IRQ、时钟和复位。分离事务与 UVM 配置，提供独立 SV 和 UVM 接线示例。首版沿用单 IRQ，明确定义复位期间停止接收和在途事务处置规则。
 ### P1 · 参考 DUT
 
-- [~] **AXI-11 第三个参考 DUT**（Sprint 3 R4：裸机 + Linux 端到端 + 可靠性修复：DMA/IRQ 状态机、信号/持续 BUSY/迟到 IRQ、MMIO start 约束、kref 持 fd/传输中解绑与重绑；release/KASAN/Lockdep 三配置通过 `make axi-linux-test`；`docs/axi-example.md`）。新增 examples/bidirectional_axi，使用最小原生 AXI DMA。先跑裸机，再接 Linux。CPU 写 DDR 描述符并配置 CSR，DMA 读 DDR 到本地 SRAM，CPU 经 M_AXI 校验，DMA 写回 DDR 后触发 IRQ，软件校验完成状态。另设独立 MMIO 读写测试，避免把 RAM 通过当作设备访问通过。
+- [x] **AXI-11 第三个参考 DUT**（Sprint 3 R4：裸机 + Linux 端到端 + 可靠性修复：DMA/IRQ 状态机、信号/持续 BUSY/迟到 IRQ、MMIO start 约束、kref 持 fd/传输中解绑与重绑；release/KASAN/Lockdep 三配置通过 `make axi-linux-test`；`docs/axi-example.md`）。新增 examples/bidirectional_axi，使用最小原生 AXI DMA。先跑裸机，再接 Linux。CPU 写 DDR 描述符并配置 CSR，DMA 读 DDR 到本地 SRAM，CPU 经 M_AXI 校验，DMA 写回 DDR 后触发 IRQ，软件校验完成状态。另设独立 MMIO 读写测试，避免把 RAM 通过当作设备访问通过。
 
 ### 扩展与性能（优先级见顶部）
 
-- [ ] **AXI-12 ABI v4**。基于 P0 实测瓶颈决定启用时机。独立双向请求和响应队列，定义版本协商、端序、内存序、信用、重启代次、IRQ 与同步事件。保留 v3 回归。
-- [ ] **AXI-13 Burst**。定义 payload 池及回收时机，先支持 RAM INCR，再评估 FIXED、WRAP。逐拍验证 WSTRB、WLAST、RLAST、4 KiB 边界和中途错误。MMIO 默认保持单拍。
-- [ ] **AXI-14 多在途**。独立管理 seq、AXI ID、requester_id 与端口号。按 AXI 规则保证同 ID 顺序，覆盖跨 ID 乱序、队列耗尽及复位排空。
-- [ ] **AXI-15 直接 RAM 后端**。仅显式授权的共享 RAM 可直访，MMIO 始终走事务路径。按 H02 定义 CPU/DMA 所有权、屏障、取消排空和复用条件，禁止静默旁路权限检查。
-- [ ] **AXI-16 差分验证**。两种后端使用相同种子、数据、地址和同步点，比较字节内容、错误码、IRQ 和完成顺序。未同步竞争单独诊断，不能据此认定原子性。
-- [ ] **AXI-17 多端口**。引入端口级路由与公平仲裁，覆盖相同 ID、响应归属和慢端口隔离。复用 H05–H09 的双主端竞争验证。
-- [~] **AXI-18 实例隔离**。双实例业务验收通过，剩余备份清理问题见 CORE-R6R7-01。独立 bridge、RAM、日志和 socket 路径。验证同名冲突拒绝、异常退出及另一实例数据不受影响。
-- [ ] **AXI-19 IRQ/GPIO**。配置 SPI 映射、电平和边沿语义，验证屏蔽、重复触发、清除及复位。
+以下勾选表示组件级验收，真实链路集成按上方 Sprint 4～6 跟踪。复跑入口为 `make axi12-17-check`。
+
+- [x] **AXI-12 ABI v4**。独立协议、四队列、信用、payload 租约、重启和事件。
+- [x] **AXI-13 Burst**。SV 支持 RAM INCR，MMIO 保持单拍，拒绝 FIXED 和 WRAP。
+- [x] **AXI-14 多在途**。独立管理器覆盖同 ID FIFO、跨 ID 乱序及迟到响应隔离。
+- [x] **AXI-15 Direct RAM**。显式授权的 SV/DPI 后端，包含映射与所有权检查。
+- [x] **AXI-16 差分验证**。Mock 与 Direct RAM 通过双种子和三项负向变异测试。
+- [x] **AXI-17 多端口**。事务级双端口、双目标路由与仲裁。
+- [~] **AXI-18 实例隔离**。双实例业务验收通过，孤立 .bak.pin 见 CORE-R8-01。独立 bridge、RAM、日志和 socket 路径。验证同名冲突拒绝、异常退出及另一实例数据不受影响。
+- [x] **AXI-19 多路 IRQ**。可配置 SPI 和信号映射，支持电平和边沿语义。通用 GPIO 扩展另行评估。
 - [ ] **AXI-20 时间和性能**。与 H04 共用工作量，记录吞吐、延迟分位数、队列水位、SV 周期和宿主 CPU 时间。分别比较异步前后、两种后端及同步模式。
 
 ### P2 · 独立评估
